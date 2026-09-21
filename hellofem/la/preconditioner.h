@@ -290,7 +290,9 @@ namespace hellofem::la {
                     static_cast<std::size_t>(A.num_owned_rows()),
                     static_cast<std::size_t>(A.index_map(1)->size_local()),
                     A.row_ptr(), A.cols(), A.values());
-                _amg = std::make_shared<ScalarAmg>(M);
+                typename ScalarAmg::params amg_params;
+                amg_params.coarse_enough = scalar_coarse_enough;
+                _amg = std::make_shared<ScalarAmg>(M, amg_params);
                 return;
             }
 
@@ -356,6 +358,24 @@ namespace hellofem::la {
         }
 
     private:
+        /// Rows at which the scalar hierarchy stops coarsening.
+        ///
+        /// amgcl takes its own threshold from its coarse solver's report about
+        /// itself — 3000 for a scalar double (`solver::skyline_lu`) — which
+        /// leaves most of a small system in one skyline factorization: on the
+        /// app's 3D heat operator a system of 765 to 2805 unknowns did not
+        /// coarsen at all, and the setup of 6027 to 17019 unknowns went into
+        /// factorizing a coarse level of 1300 to 2500 rows whose cost follows
+        /// its profile width rather than its row count (135 ms at 7749
+        /// unknowns against 40 ms at 17019, with the Krylov count flat). At
+        /// 1000 rows the same operator gains one or two levels and its setup
+        /// falls two to three times over 1k to 15k unknowns and a tenth at
+        /// 155k, at an unchanged Krylov count and an unchanged solution.
+        ///
+        /// The block hierarchy keeps amgcl's default: the app's vector fields
+        /// solve directly, so that path is not measured.
+        static constexpr unsigned scalar_coarse_enough = 1000;
+
         using ScalarBackend = amgcl::backend::builtin<T>;
         using ScalarMatrix = typename ScalarBackend::matrix;
         using ScalarAmg = amgcl::amg<ScalarBackend,

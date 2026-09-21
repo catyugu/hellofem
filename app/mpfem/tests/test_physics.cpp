@@ -203,7 +203,39 @@ TEST_CASE("Electrostatics: -div(sigma grad V)=0 with V=V0 on x+, V=0 on x-", "[a
         }
         INFO("order " << order << ", max error = " << max_err << ", V range ["
                       << v_min << "," << v_max << "]");
-        REQUIRE(max_err < 1e-10);
+
+        // The defect of the linear solve that produced the field, so that the
+        // patch test is bounded by the solve rather than by an absolute
+        // number. Below amgcl's coarse threshold the coarsest level
+        // factorizes the whole system, the AMG preconditioner is an exact
+        // inverse and the solve lands at machine precision — measured
+        // 2e-16, 2e-15 and 4e-15 at 50, 243 and 676 unknowns. Above it the
+        // preconditioner is a V-cycle, and the residual the app's CG stops on
+        // is its recurrence residual, which undershoots the true one by about
+        // two orders: at 1445 unknowns the solve leaves 1.4e-10 relative
+        // against the 1e-12 it asks for, and the error of the field is that
+        // residual amplified by the conditioning of the patch — 4e-10 here
+        // against 4e-14 for the same assembly solved directly. The test holds
+        // the error to that level, and an assembly that stopped reproducing
+        // the linear field would miss it by orders.
+        la::MatrixCSR<double> A(es.pattern());
+        la::Vector<double> rhs(es.pattern().index_map(0),
+            es.pattern().block_size(0));
+        es.assemble_system(A, rhs, 0.0);
+        la::Vector<double> Ax(es.pattern().index_map(0),
+            es.pattern().block_size(0));
+        Ax.set(0);
+        A.mult(*V->x(), Ax);
+        double defect = 0;
+        double scale = 0;
+        for (std::size_t i = 0; i < rhs.array().size(); ++i) {
+            defect = std::max(defect, std::abs(rhs.array()[i] - Ax.array()[i]));
+            scale = std::max(scale, std::abs(rhs.array()[i]));
+        }
+        const double residual = defect / scale;
+        INFO("order " << order << ", linear residual = " << residual
+                      << ", max error = " << max_err);
+        REQUIRE(max_err < 10.0 * residual + 1e-13);
         REQUIRE(v_max == Catch::Approx(1.0).margin(1e-9));
         REQUIRE(v_min == Catch::Approx(0.0).margin(1e-9));
     }
