@@ -2,7 +2,7 @@
 # Dependencies.cmake - 全部外部依赖引入
 #
 # 全部经 CPM 引入（学 mpfem 的 cmake/Dependencies.cmake 范式）：
-#   spdlog / Eigen(GitLab 5.0) / muparser / Catch2 / oneTBB / amgcl
+#   spdlog / Eigen(GitLab 5.0) / muparser / Catch2 / oneTBB / amgcl / AdaptiveTimeStepper
 # 无 MPI（单进程多线程，并行由 oneTBB 提供）。
 # =============================================================================
 
@@ -50,10 +50,9 @@ CPMAddPackage(
     GIT_TAG v2.3.5
     SYSTEM YES
     OPTIONS
-    "MUPARSER_BUILD_SAMPLES OFF"
-    "MUPARSER_BUILD_EXAMPLES OFF"
-    "MUPARSER_BUILD_TESTS OFF"
-    "MUPARSER_WITH_OPENMP OFF"
+    "ENABLE_SAMPLES OFF"
+    "ENABLE_OPENMP OFF"
+    "BUILD_TESTING OFF"
 )
 
 # ---------------------------------------------------------------------------
@@ -99,10 +98,22 @@ CPMAddPackage(
     GITHUB_REPOSITORY ddemidov/amgcl
     GIT_TAG 1.5.0
     SYSTEM YES
+    OPTIONS
+    "CMAKE_DISABLE_FIND_PACKAGE_MPI ON"
 )
 
 # ---------------------------------------------------------------------------
-# 7. MKL / PARDISO（直接稀疏解，可选）
+# 7. AdaptiveTimeStepper (header-only BDF integration)
+# ---------------------------------------------------------------------------
+CPMAddPackage(
+    NAME AdaptiveTimeStepper
+    GITHUB_REPOSITORY catyugu/AdaptiveTimeStepper
+    GIT_TAG v3.0.3
+    SYSTEM YES
+)
+
+# ---------------------------------------------------------------------------
+# 8. MKL / PARDISO（直接稀疏解，可选）
 #    没有它也能构建，只是 la 里没有 pardiso 预条件器。用 HELLOFEM_MKL_ROOT
 #    指向包含 include/ 与 lib/ 的安装位置（例如 conda 环境），或设置 MKLROOT。
 # ---------------------------------------------------------------------------

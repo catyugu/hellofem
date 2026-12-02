@@ -44,11 +44,6 @@ namespace hellofem::app {
     /// set — are 1e-2 and 1e-3, the values the cases' own comparisons had
     /// already identified.
     ///
-    /// The order column is the reference's other physics-controlled setting: a
-    /// maximum BDF order of 2 for every set the app's references run, which is
-    /// what `TimeSettings::max_order` carries. A set of the electric and the
-    /// structural interface alone would be run at 5, and the app implements
-    /// the orders 1 and 2.
     inline constexpr double heat_time_tolerance = 1e-2;
     inline constexpr double electric_time_tolerance = 1e-2;
     inline constexpr double solid_time_tolerance = 1e-3;

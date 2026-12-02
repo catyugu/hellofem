@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.30)
 project(hellofem VERSION 1.0.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -12,7 +12,9 @@ option(HELLOFEM_BUILD_TOOLS "build tools" ON)
 
 # enable_testing() once, before any subdirectory, so every subtree can
 # register tests (CMP0002).
-if(HELLOFEM_BUILD_TESTS)
+option(HELLOFEM_BUILD_APP_TESTS "build app/mpfem unit tests" ${HELLOFEM_BUILD_TESTS})
+
+if(HELLOFEM_BUILD_TESTS OR HELLOFEM_BUILD_APP_TESTS)
     enable_testing()
 endif()
 

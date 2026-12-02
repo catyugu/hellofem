@@ -143,7 +143,7 @@ TEST_CASE("FiniteElement: create_interpolation_operator between P1 and P2", "[fe
     REQUIRE(opid[0] == Catch::Approx(1.0));
     REQUIRE(opid[4] == Catch::Approx(1.0));
     REQUIRE(opid[8] == Catch::Approx(1.0));
-    REQUIRE(opid[1] == Catch::Approx(0.0));
+    REQUIRE(opid[1] == Catch::Approx(0.0).margin(1e-12));
 }
 
 TEST_CASE("FiniteElement: blocked element has block copies as sub-elements", "[fem]")

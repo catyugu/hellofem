@@ -215,12 +215,11 @@ namespace hellofem::app {
         return cells;
     }
 
-    int FieldSolver::solve(
+    std::optional<int> FieldSolver::solve(
         const std::function<void(la::MatrixCSR<double>&, la::Vector<double>&)>&
-            assemble,
-        la::Vector<double>& x)
+            assemble)
     {
-        return solve_system(assemble, x, *pattern_, linear_solver_, linear_);
+        return solve_system(assemble, *u_->x(), *pattern_, linear_solver_, linear_);
     }
 
     std::vector<std::int32_t> FieldSolver::boundary_dofs(
@@ -437,11 +436,13 @@ namespace hellofem::app {
 
     int FieldSolver::solve_steady(double t)
     {
-        return solve(
+        const auto iterations = solve(
             [&](la::MatrixCSR<double>& A, la::Vector<double>& b) {
                 assemble_system(A, b, t);
-            },
-            *u_->x());
+            });
+        if (not iterations)
+            throw std::runtime_error("solve_system: the nonlinear iteration did not converge");
+        return *iterations;
     }
 
     void FieldSolver::assemble_system(la::MatrixCSR<double>& A,
@@ -451,14 +452,13 @@ namespace hellofem::app {
         assemble_steady(A, b, t);
     }
 
-    int TimeDependentField::solve_step(const TimeLevel& level)
+    bool TimeDependentField::solve_step(const TimeStep& step)
     {
         return solve(
             [&](la::MatrixCSR<double>& A, la::Vector<double>& b) {
-                refresh(level.time);
-                assemble_step(A, b, level);
-            },
-            *u_->x());
+                refresh(step.time);
+                assemble_step(A, b, step);
+            }).has_value();
     }
 
 } // namespace hellofem::app

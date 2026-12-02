@@ -49,12 +49,6 @@ int main(int argc, char* argv[])
         lm.mesh->topology()->index_map(lm.mesh->topology()->dim())->size_local(),
         lm.num_domains, lm.num_boundaries);
 
-    // Solve the model's study. The time stepping is the model's own: the
-    // scheme and the order are the defaults the reference's solver runs at,
-    // and the accuracy its steps are held to is the reference's own
-    // physics-controlled tolerance, which the scheduler resolves from the
-    // model (see `TimeSettings`).
-    //
     // A failing solve is reported where it happens: an exception that escapes
     // `main` ends the process without its message, which reads as a crash
     // rather than as the solver's own complaint.

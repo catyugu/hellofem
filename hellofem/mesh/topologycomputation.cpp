@@ -83,10 +83,6 @@ namespace {
         std::vector<std::int64_t> global_vertices(num_vertices_per_entity);
         std::vector<std::size_t> perm(num_vertices_per_entity);
 
-        // Scratch for the sorted key row. 4 vertices is the largest entity
-        // (quadrilateral) supported by any cell type.
-        std::array<std::int32_t, 4> row_sorted_storage {};
-
         auto it_e = entity_list.begin();
         std::size_t entity_idx = entity_offset;
         const std::size_t num_cells = cells.size() / num_vertices_per_cell;
@@ -105,8 +101,6 @@ namespace {
                 vertex_index_map.local_to_global(entity_vertices, global_vertices);
 
                 auto elist = std::span(it_e, num_vertices_per_entity);
-                auto elist_sorted
-                    = std::span(row_sorted_storage.data(), num_vertices_per_entity);
 
                 // Insertion sort over the local vertex indices, ordered by the
                 // global vertex index. Edges and triangles (2 and 3 vertices)
@@ -139,10 +133,9 @@ namespace {
                     elist[j] = entity_vertices[perm[j]];
 
                 // Sorted key (independent of orientation)
-                std::copy(elist.begin(), elist.end(), elist_sorted.begin());
-                std::ranges::sort(elist_sorted);
+                std::ranges::sort(entity_vertices);
                 for (int k = 0; k < num_vertices_per_entity; ++k)
-                    entity_list_sorted[k][entity_idx] = elist_sorted[k];
+                    entity_list_sorted[k][entity_idx] = entity_vertices[k];
 
                 std::advance(it_e, num_vertices_per_entity);
                 ++entity_idx;

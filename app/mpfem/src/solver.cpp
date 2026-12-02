@@ -7,12 +7,11 @@
 
 #include <spdlog/spdlog.h>
 
-#include <stdexcept>
 #include <utility>
 
 namespace hellofem::app {
 
-    int solve_system(
+    std::optional<int> solve_system(
         const std::function<void(la::MatrixCSR<double>&, la::Vector<double>&)>& assemble,
         la::Vector<double>& x, const la::SparsityPattern& pattern,
         la::LinearSolver<double>& solver, const la::LinearSettings& settings)
@@ -35,8 +34,7 @@ namespace hellofem::app {
             },
             x, solver, cfg);
         if (not result.converged)
-            throw std::runtime_error(
-                "solve_system: the nonlinear iteration did not converge");
+            return std::nullopt;
         spdlog::debug("nonlinear: {} iterations, {} Krylov iterations",
             result.iterations, result.krylov_iterations);
         return result.iterations;

@@ -77,12 +77,8 @@ namespace hellofem::app {
         void assemble_steady(la::MatrixCSR<double>& A,
             la::Vector<double>& b, double t) override;
 
-        /// Assemble one time step of the heat equation with the scheme
-        /// weights `w`:
-        ///   A = a0 M + b0 K,
-        ///   b = f - Σ_{k>=1} (a_k M + b_k K) u_k
         void assemble_step(la::MatrixCSR<double>& A, la::Vector<double>& b,
-            const TimeLevel& level) override;
+            const TimeStep& step) override;
 
     private:
         struct Convection {

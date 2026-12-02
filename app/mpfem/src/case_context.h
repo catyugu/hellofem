@@ -28,13 +28,10 @@ namespace hellofem::app {
     public:
         /// @param[in] model The model, taken by value.
         /// @param[in] mesh The mesh, taken by value.
-        /// @param[in] time Time stepping scheme and tolerance of a transient
-        /// study (see `TimeSettings`).
-        CaseContext(ModelScript model, LoadedMesh mesh, TimeSettings time);
+        CaseContext(ModelScript model, LoadedMesh mesh);
 
         const ModelScript& model() const { return model_; }
         const LoadedMesh& mesh() const { return mesh_; }
-        const TimeSettings& time_settings() const { return time_; }
 
         /// The element order of a physics interface's dependent variable:
         /// what the model's `ShapeProperty` sets for it, or COMSOL's own
@@ -79,18 +76,6 @@ namespace hellofem::app {
         void bind_solution(std::string_view symbol,
             std::shared_ptr<const fem::Function<double>> solution);
 
-        /// Set the state the rest of the case reads the field at, under the
-        /// same symbol: the sampled state of a field the study advances in
-        /// time (see `TimeStepper::sample`), and the solution of one it does
-        /// not. This is what a coupling of another physics — and the result
-        /// export — reads (see `CaseScheduler::bring_to`).
-        ///
-        /// The two are separate calls because they answer different questions:
-        /// a field's own law reads the field it solves, and the rest of the
-        /// case reads the state the scheduler brought it to.
-        void publish_state(std::string_view symbol,
-            std::shared_ptr<const fem::Function<double>> state);
-
         /// The solution published under `symbol`, or nullptr.
         std::shared_ptr<const fem::Function<double>> solution(
             std::string_view symbol) const;
@@ -101,11 +86,8 @@ namespace hellofem::app {
         /// lookups start from it and fill it per domain.
         std::shared_ptr<DomainProperty> zero_property() const;
 
-        /// The model and the mesh the context owns, and the time stepping of
-        /// the study (its tolerance resolved, see `CaseScheduler`).
         ModelScript model_;
         LoadedMesh mesh_;
-        TimeSettings time_;
         std::unordered_map<std::string, double> params_;
         std::unordered_map<std::string,
             std::shared_ptr<const fem::Function<double>>>

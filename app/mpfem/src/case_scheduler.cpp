@@ -7,6 +7,8 @@
 #include "spdlog/spdlog.h"
 #include "units.h"
 
+#include <atstep/stepper.hpp>
+
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -15,27 +17,10 @@
 #include <utility>
 
 namespace hellofem::app {
-    namespace {
-
-        /// The time stepping of a study: the tolerance the caller states, or
-        /// the model's own — the study step's `rtol` where `usertol=on`, and
-        /// the tightest of its physics interfaces' recommended values
-        /// otherwise, which is the accuracy its COMSOL reference was computed
-        /// with (see `defaults.h`).
-        TimeSettings resolved_time(TimeSettings time, const ModelScript& model)
-        {
-            if (not time.tolerance)
-                time.tolerance = model.study.tolerance
-                    ? *model.study.tolerance
-                    : study_time_tolerance(model.physics);
-            return time;
-        }
-
-    } // namespace
-
-    CaseScheduler::CaseScheduler(ModelScript model, LoadedMesh mesh, TimeSettings time)
-        : time_(resolved_time(std::move(time), model))
-        , ctx_(std::move(model), std::move(mesh), time_)
+    CaseScheduler::CaseScheduler(ModelScript model, LoadedMesh mesh,
+        std::optional<atstep::Settings> time)
+        : time_(std::move(time))
+        , ctx_(std::move(model), std::move(mesh))
     {
         // One field per physics interface of the model, in the model's own
         // order: that order is the solve order of a level.
@@ -93,183 +78,101 @@ namespace hellofem::app {
 
     void CaseScheduler::run()
     {
-        const std::vector<double>& times = model().study.times;
-        if (model().study.transient and times.size() < 2)
+        const auto& study = model().study;
+        const auto& times = study.times;
+        if (study.transient and times.size() < 2)
             throw std::runtime_error(
                 "CaseScheduler: a transient study needs at least two output times");
-        if (model().study.transient)
-            spdlog::info("transient: {} output times, steps held to a local error "
-                         "of {} relative",
-                times.size(), tolerance());
 
-        // The first level is the state the fields prepare for themselves: the
-        // initial values of a field the study advances, and the constraints
-        // of the fields it does not. A field that is algebraic — one that
-        // does not step in time — is solved there like at any other level.
+        snapshots_.clear();
         const double t0 = times.empty() ? 0.0 : times.front();
         for (const auto& field : fields_)
             field->initialize(t0);
-        record_at(t0);
+        if (study.transient) {
+            run_transient(times);
+            return;
+        }
 
-        std::vector<TimeStepper*> steppers;
         for (const auto& field : fields_)
-            if (TimeStepper* stepper = field->stepper())
-                steppers.push_back(stepper);
-
-        // A transient study is stepped by the error test of its scheme: the
-        // output times are the times its steps are held to, not its steps.
-        if (model().study.transient)
-            advance_adaptive(steppers, times);
+            field->solve_level(t0);
+        record(t0);
     }
 
-    void CaseScheduler::advance_adaptive(
-        std::span<TimeStepper* const> steppers, const std::vector<double>& times)
+    void CaseScheduler::run_transient(const std::vector<double>& times)
     {
-        const double t_end = times.back();
-        const double span = t_end - times.front();
-        BdfController control(time_, span);
+        using State = std::vector<double>;
 
-        // The first level of the stepping: the state the fields prepared,
-        // advanced by one artificial backward-Euler step of a fraction of the
-        // initial step. That is the reference's consistent initialization — it
-        // reconciles the initial values with the constraints of the level, and
-        // its increment is the time derivative the initial-step rule reads.
-        double t = times.front();
-        const double probe
-            = span * first_step_fraction * backward_euler_step_fraction;
-        for (TimeStepper* stepper : steppers)
-            stepper->step(t + probe, 1);
-        double derivative_norm = 0.0;
-        for (TimeStepper* stepper : steppers)
-            derivative_norm = std::max(derivative_norm, stepper->derivative_norm());
-        t += probe;
-        control.start(control.first_step(derivative_norm));
-        spdlog::info("transient: first step {} s (derivative norm {}), "
-                     "largest step {} s, orders {}..{}",
-            control.step_size(), derivative_norm, span * max_step_fraction,
-            time_.min_order, time_.max_order);
+        atstep::Settings settings = time_.value_or(atstep::Settings {});
+        if (not time_) {
+            settings.error.relative = model().study.tolerance
+                ? *model().study.tolerance
+                : study_time_tolerance(model().physics);
+            std::get<atstep::AdaptiveSteps>(settings.steps).max_order = 2;
+        }
 
-        // The state at times.front() is already stored; an output time the
-        // initialization step itself reached is not (it is not a step of the
-        // stepping, and the mode counts those).
-        std::size_t output = store_outputs(1, times.front(), t, times);
-        bool landed = false; // a step has landed inside the current subinterval
-        int steps = 0;
-        int rejected = 0;
-
-        while (t < t_end) {
-            const double next = output < times.size() ? times[output] : t_end;
-            double h = control.step_size();
-            if (time_.steps == StepsMode::strict) {
-                // Every step ends at an output time; the solver takes the
-                // steps its tolerance needs in between.
-                h = std::min(h, next - t);
+        std::vector<TimeDependentField*> differential;
+        std::vector<PhysicsField*> algebraic;
+        State initial;
+        for (const auto& field : fields_) {
+            if (auto* solver = field->transient_solver()) {
+                differential.push_back(solver);
+                const auto& values = solver->solution()->x()->array();
+                initial.insert(initial.end(), values.begin(), values.end());
             }
-            else if (time_.steps == StepsMode::intermediate and not landed
-                and t + h >= next) {
-                // Every subinterval of the output times holds at least one
-                // step: this one is cut short to land inside the current one.
-                h = 0.5 * (next - t);
+            else
+                algebraic.push_back(field.get());
+        }
+
+        if (settings.error.variables.empty() and differential.size() > 1)
+            for (const auto* solver : differential)
+                settings.error.variables.push_back({solver->solution()->x()->array().size()});
+
+        const auto load_state = [&](std::span<const double> state) {
+            for (const auto* solver : differential) {
+                auto& values = solver->solution()->x()->array();
+                std::ranges::copy(state.first(values.size()), values.begin());
+                state = state.subspan(values.size());
             }
-            if (not time_.interpolate_end_time)
-                h = std::min(h, t_end - t);
+        };
+        const auto solve_algebraic = [&](double time) {
+            for (auto* field : algebraic)
+                field->solve_level(time);
+        };
 
-            const double from = t;
-            for (TimeStepper* stepper : steppers)
-                stepper->step(t + h, control.order());
+        atstep::TimeStepper<State> stepper(settings,
+            [&](const atstep::StepRequest<State>& request, State& state) {
+                // Every attempt starts from the stepper's predictor. Algebraic
+                // couplings see that predictor at the trial time.
+                load_state(state);
+                solve_algebraic(request.time);
 
-            StepError error;
-            if (control.error_controlled()) {
-                error = combine_errors(steppers);
-                if (error.at > 1.0) {
-                    // The step missed the tolerance: the fields go back to the
-                    // level it started from, and it is retried smaller.
-                    for (TimeStepper* stepper : steppers)
-                        stepper->undo();
-                    control.reject(error, h);
-                    ++rejected;
-                    if (control.step_size() <= control.smallest_step())
-                        throw std::runtime_error(
-                            "CaseScheduler: the time step at t = "
-                            + std::to_string(t) + " s fell to "
-                            + std::to_string(control.step_size())
-                            + " s and the local error is still "
-                            + std::to_string(error.at) + "; the tolerance "
-                            + std::to_string(tolerance())
-                            + " cannot be met on this interval");
-                    continue;
+                auto unknown = std::span(state);
+                auto history = std::span(request.derivative_history());
+                for (auto* solver : differential) {
+                    auto& values = solver->solution()->x()->array();
+                    const auto size = values.size();
+                    if (not solver->solve_step(
+                            {request.time, request.derivative_weight(), history.first(size)}))
+                        return false;
+                    std::ranges::copy(values, unknown.begin());
+                    unknown = unknown.subspan(size);
+                    history = history.subspan(size);
                 }
-            }
+                return true;
+            });
 
-            t += h;
-            // Every field is at the new level: the ones the study advances
-            // are sampled there, and the ones it does not are solved against
-            // that state — they follow every level, not only the stored times.
-            bring_to(t);
-            control.accept(error, h);
-            ++steps;
-
-            if (time_.store == StoreMode::steps)
-                record(t);
-            output = store_outputs(output, from, t, times);
-            landed = output < times.size() and t < times[output];
-        }
-
-        spdlog::info("transient: {} steps over {} s ({} rejected)", steps, span,
-            rejected);
-    }
-
-    StepError CaseScheduler::combine_errors(
-        std::span<TimeStepper* const> steppers) const
-    {
-        // The reference's norm is the weighted root mean square over every
-        // dependent variable of the study, `(1/M) sum_j (1/N_j) sum_i
-        // (e_i/W_i)^2`, so a field enters it as its own mean square divided by
-        // the number of the study's fields — not as its norm taken against the
-        // others'. A field the study does not advance contributes nothing: the
-        // app solves it exactly at each level, so it carries no truncation
-        // error of its own (the reference's such fields do carry a small one,
-        // measured at a thousandth of the temperature's).
-        //
-        // Taking the largest field's norm instead is not the same thing and
-        // costs steps: measured on EcTSmBusbarTransient, it holds the step at
-        // 9.6 s where the reference doubles, and lands 4 of the 63 columns
-        // outside the case's tolerance where this norm lands all of them
-        // inside it, on the reference's own sequence of steps.
-        const double fields = static_cast<double>(fields_.size());
-        StepError combined;
-        for (TimeStepper* stepper : steppers) {
-            const StepError field = stepper->error_estimates();
-            combined.below += field.below * field.below / fields;
-            combined.at += field.at * field.at / fields;
-            combined.above += field.above * field.above / fields;
-        }
-        combined.below = std::sqrt(combined.below);
-        combined.at = std::sqrt(combined.at);
-        combined.above = std::sqrt(combined.above);
-        return combined;
-    }
-
-    std::size_t CaseScheduler::store_outputs(std::size_t output, double from,
-        double t, const std::vector<double>& times)
-    {
-        while (output < times.size() and times[output] <= t) {
-            const double target = times[output];
-            if (time_.store == StoreMode::interpolate)
-                record_at(target);
-            else if (time_.store == StoreMode::closest) {
-                // The solver step closest to the output time, among the steps
-                // that passed it: the one just taken, or the level it started
-                // from.
-                record_at(std::abs(target - from) < std::abs(target - t) ? from
-                                                                         : target);
-            }
-            // With the solver's own steps stored, the output times are only
-            // counted here — the modes that place the steps need them, and
-            // their own solutions are the steps themselves.
-            ++output;
-        }
-        return output;
+        atstep::RunHooks<State> hooks;
+        hooks.on_store = [&](double time, const State& state, bool) {
+            load_state(state);
+            solve_algebraic(time);
+            record(time);
+        };
+        spdlog::info("transient: {} output times, relative tolerance {}",
+            times.size(), settings.error.relative);
+        stepper.start(times.front(), initial, times.back());
+        const auto report = stepper.run(times, std::move(hooks));
+        spdlog::info("transient: {} accepted steps ({} rejected, {} failed solves)",
+            report.steps, report.rejected, report.failed_solves);
     }
 
     // -------------------------------------------------------------------------
@@ -300,34 +203,12 @@ namespace hellofem::app {
         return columns;
     }
 
-    void CaseScheduler::bring_to(double t)
-    {
-        // A field the study advances is read at the state the scheme's
-        // polynomial gives at `t` — which at the time of a level is that
-        // level itself — and never where the stepping left it, so sampling
-        // writes no state the stepping is at.
-        for (const auto& field : fields_)
-            if (TimeStepper* stepper = field->stepper())
-                stepper->sample(t);
-        // A field the study does not advance is algebraic: it follows every
-        // level, and reads the fields it couples to at the state above.
-        for (const auto& field : fields_)
-            if (not field->stepper())
-                field->solve_level(t);
-    }
-
     void CaseScheduler::record(double t)
     {
         Snapshot snapshot;
         snapshot.time = t;
         snapshot.columns = evaluate_columns();
         snapshots_.push_back(std::move(snapshot));
-    }
-
-    void CaseScheduler::record_at(double t)
-    {
-        bring_to(t);
-        record(t);
     }
 
     void CaseScheduler::export_result(const std::string& path) const

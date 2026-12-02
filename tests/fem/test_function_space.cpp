@@ -81,8 +81,8 @@ TEST_CASE("FunctionSpace: tabulate_dof_coordinates transpose layout", "[fem]")
     // (gdim, num_dofs) layout: entry (component, dof).
     auto coords = V->tabulate_dof_coordinates(true);
     REQUIRE(coords.size() == 2 * 4);
-    REQUIRE(coords[0 * 4 + 0] == Catch::Approx(0.0)); // x of dof 0
+    REQUIRE(coords[0 * 4 + 0] == Catch::Approx(0.0).margin(1e-12)); // x of dof 0
     REQUIRE(coords[0 * 4 + 1] == Catch::Approx(1.0)); // x of dof 1
-    REQUIRE(coords[1 * 4 + 1] == Catch::Approx(0.0)); // y of dof 1
+    REQUIRE(coords[1 * 4 + 1] == Catch::Approx(0.0).margin(1e-12)); // y of dof 1
     REQUIRE(coords[1 * 4 + 3] == Catch::Approx(1.0)); // y of dof 3
 }
