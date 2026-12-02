@@ -137,7 +137,7 @@ TEST_CASE("CaseScheduler: a physics without a registered field is an error",
     ModelScript model;
     model.physics.push_back(Physics {"ff", "FluidFlow", {}, {}});
     auto box = test::make_box_fixture({0, 0, 0}, {1, 1, 1}, {1, 1, 1});
-    REQUIRE_THROWS(CaseScheduler(model, loaded(box), TimeSettings {}));
+    REQUIRE_THROWS(CaseScheduler(model, loaded(box)));
 }
 
 TEST_CASE("A study takes the tightest time tolerance its physics recommend",
@@ -185,9 +185,9 @@ TEST_CASE("A heat-only study is held to the physics' tolerance, not the tightest
 
     int runs = 0;
     const auto steps_at = [&](double tolerance) {
-        TimeSettings settings;
-        settings.tolerance = tolerance;
-        settings.store = StoreMode::steps;
+        atstep::Settings settings;
+        settings.error.relative = tolerance;
+        settings.storage = atstep::Storage::steps;
         CaseScheduler scheduler(model, loaded(box), settings);
         scheduler.run();
         const auto path = scratch_file(
@@ -216,8 +216,7 @@ TEST_CASE("CaseScheduler: the model's physics drives the solved fields",
     auto box = test::make_box_fixture({0, 0, 0}, {1, 0.2, 0.2}, {4, 1, 1});
 
     {
-        CaseScheduler scheduler(manufactured_heat_model(steps), loaded(box),
-            TimeSettings {});
+        CaseScheduler scheduler(manufactured_heat_model(steps), loaded(box));
         scheduler.run();
 
         const auto path = scratch_file("hellofem_scheduler_result.txt");
@@ -250,7 +249,8 @@ TEST_CASE("CaseScheduler: the model's physics drives the solved fields",
         // interior has to be solved, and no scheme of the app is exact here.
         REQUIRE(max_err > 1e-6);
 
-        // The first level is the initial value of the model, not a solve.
+        // Consistent initialization leaves the near-zero cubic start unchanged
+        // to this precision.
         REQUIRE(rows.front()[3] == Approx(0.0).margin(1e-12));
         REQUIRE(rows.front()[3 + static_cast<std::size_t>(steps)]
             == Approx(1.0).margin(5e-3));
@@ -271,8 +271,8 @@ TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the res
     auto box = test::make_box_fixture({0, 0, 0}, {1, 0.2, 0.2}, {4, 1, 1});
 
     int runs = 0;
-    const auto steps_of = [&](TimeSettings settings) {
-        settings.store = StoreMode::steps;
+    const auto steps_of = [&](atstep::Settings settings) {
+        settings.storage = atstep::Storage::steps;
         CaseScheduler scheduler(
             manufactured_heat_model(outputs), loaded(box), settings);
         scheduler.run();
@@ -284,35 +284,27 @@ TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the res
 
     // Free: the solver's own steps, which are not the output times.
     {
-        const std::vector<double> times = steps_of(TimeSettings {});
+        const std::vector<double> times = steps_of(atstep::Settings {});
         INFO("free: " << times.size() << " steps, last " << times.back());
         REQUIRE(times.size() > static_cast<std::size_t>(outputs) + 1);
     }
 
-    // The end time: the stepping may pass the last output time, whose solution
-    // is then interpolated from the steps around it, and with that
-    // interpolation off it stops at the last time instead. A manual step that
-    // does not divide the span tells the two apart.
+    // Storage::steps reports the requested end time even when the last
+    // internal step overshoots. Use a nondividing manual step to exercise it.
     {
-        TimeSettings passing;
-        passing.steps = StepsMode::manual;
-        passing.manual_step = 0.3;
-        const std::vector<double> times = steps_of(passing);
-        INFO("end time interpolated: last " << times.back() << " of "
-                                            << times.size() << " steps");
-        REQUIRE(times.back() > t_end);
-
-        TimeSettings stopped = passing;
-        stopped.interpolate_end_time = false;
-        const std::vector<double> bounded = steps_of(stopped);
-        INFO("end time not interpolated: last " << bounded.back());
-        REQUIRE(bounded.back() == Approx(t_end));
+        atstep::Settings settings;
+        settings.initialization = atstep::Initialization::off;
+        settings.steps = atstep::ManualSteps {.step = 0.3, .startup_fraction = 1.0};
+        const std::vector<double> times = steps_of(std::move(settings));
+        REQUIRE(times.size() == 5);
+        REQUIRE(times[3] == Approx(0.9));
+        REQUIRE(times.back() == t_end);
     }
 
-    // Strict: every step ends at an output time, so each of them is a step.
+    // Strict: every requested output time is an internal step boundary.
     {
-        TimeSettings settings;
-        settings.steps = StepsMode::strict;
+        atstep::Settings settings;
+        std::get<atstep::AdaptiveSteps>(settings.steps).placement = atstep::Placement::strict;
         const std::vector<double> times = steps_of(settings);
         for (int n = 0; n <= outputs; ++n) {
             const double output = static_cast<double>(n) / outputs;
@@ -324,8 +316,9 @@ TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the res
 
     // Intermediate: every subinterval of the output times holds a step.
     {
-        TimeSettings settings;
-        settings.steps = StepsMode::intermediate;
+        atstep::Settings settings;
+        std::get<atstep::AdaptiveSteps>(settings.steps).placement
+            = atstep::Placement::intermediate;
         const std::vector<double> times = steps_of(settings);
         for (int n = 0; n < outputs; ++n) {
             const double lower = static_cast<double>(n) / outputs;
@@ -339,9 +332,9 @@ TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the res
     // Manual: the step is the model's own, so the steps are exactly the ones
     // it states — the time-step error test does not move them.
     {
-        TimeSettings settings;
-        settings.steps = StepsMode::manual;
-        settings.manual_step = 1.0 / 8.0;
+        atstep::Settings settings;
+        settings.initialization = atstep::Initialization::off;
+        settings.steps = atstep::ManualSteps {.step = 0.125, .startup_fraction = 1.0};
         const std::vector<double> times = steps_of(settings);
         INFO("manual: " << times.size() << " steps, spacing "
                         << times[1] - times[0]);
@@ -350,10 +343,10 @@ TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the res
             REQUIRE(times[n] - times[n - 1] == Approx(0.125).margin(1e-9));
     }
 
-    // Closest: one level per output time, taken from the step nearest it.
+    // Closest: the first internal step that reaches each output time.
     {
-        TimeSettings settings;
-        settings.store = StoreMode::closest;
+        atstep::Settings settings;
+        settings.storage = atstep::Storage::closest;
         CaseScheduler scheduler(
             manufactured_heat_model(outputs), loaded(box), settings);
         scheduler.run();
@@ -363,8 +356,9 @@ TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the res
         REQUIRE(times.size() == static_cast<std::size_t>(outputs) + 1);
         for (int n = 0; n <= outputs; ++n) {
             const double output = static_cast<double>(n) / outputs;
-            REQUIRE(std::abs(times[static_cast<std::size_t>(n)] - output)
-                <= max_step_fraction);
+            const double stored = times[static_cast<std::size_t>(n)];
+            REQUIRE(stored >= output);
+            REQUIRE(stored - output <= atstep::automatic_max_step_fraction);
         }
     }
 }
@@ -378,7 +372,7 @@ TEST_CASE("CaseScheduler: an export expression no field provides is an error",
     ModelScript model = manufactured_heat_model(2);
     model.export_config.expressions = {"T", "V"};
     auto box = test::make_box_fixture({0, 0, 0}, {1, 0.2, 0.2}, {2, 1, 1});
-    REQUIRE_THROWS_AS(CaseScheduler(model, loaded(box), TimeSettings {}),
+    REQUIRE_THROWS_AS(CaseScheduler(model, loaded(box)),
         std::runtime_error);
 }
 
@@ -392,7 +386,7 @@ TEST_CASE("CaseScheduler: a physics feature the app does not solve is an error",
     model.physics.front().features.push_back(PhysicsFeature {
         "rad1", "RadiationBoundary", {1}, {{"epsilon_rad", "0.9"}}});
     auto box = test::make_box_fixture({0, 0, 0}, {1, 0.2, 0.2}, {2, 1, 1});
-    REQUIRE_THROWS_AS(CaseScheduler(model, loaded(box), TimeSettings {}),
+    REQUIRE_THROWS_AS(CaseScheduler(model, loaded(box)),
         std::runtime_error);
 }
 
@@ -435,7 +429,7 @@ TEST_CASE("CaseScheduler: a length-valued export follows the geometry's unit",
     model.export_config.expressions = {"solid.disp"};
 
     auto box = test::make_box_fixture({0, 0, 0}, {1, 0.3, 0.3}, {10, 3, 3});
-    CaseScheduler scheduler(model, loaded(box), TimeSettings {});
+    CaseScheduler scheduler(model, loaded(box));
     scheduler.run();
     const auto path = scratch_file("hellofem_length_unit_result.txt");
     scheduler.export_result(path.string());

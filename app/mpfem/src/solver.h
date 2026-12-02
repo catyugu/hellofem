@@ -8,6 +8,7 @@
 #include "la/Vector.h"
 
 #include <functional>
+#include <optional>
 
 namespace hellofem::app {
 
@@ -23,8 +24,8 @@ namespace hellofem::app {
     /// `solver` belongs to the field and is kept across calls, so a level
     /// whose operator is the one of the level before pays for its
     /// factorization once (see `la::LinearSolver`).
-    /// @return Iterations used.
-    int solve_system(
+    /// @return Iterations used, or no value if the nonlinear solve did not converge.
+    std::optional<int> solve_system(
         const std::function<void(la::MatrixCSR<double>&, la::Vector<double>&)>& assemble,
         la::Vector<double>& x, const la::SparsityPattern& pattern,
         la::LinearSolver<double>& solver, const la::LinearSettings& settings);

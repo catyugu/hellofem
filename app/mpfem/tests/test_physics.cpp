@@ -637,7 +637,7 @@ TEST_CASE("HeatTransfer: a thin layer takes the material of its own boundary",
             {"lth", "0.1"}, {"k_mat", "from_mat"}}});
     model.physics.push_back(physics);
 
-    CaseContext ctx(model, lm, TimeSettings {});
+    CaseContext ctx(model, lm);
     // The order the app resolves for the physics is the one the reference
     // has to be built with; a different one is a different discretization.
     const int order = ctx.element_order(physics, "temperature");
@@ -760,7 +760,7 @@ TEST_CASE("HeatTransfer: a source is integrated over the domains it belongs to",
         {"temp1", "TemperatureBoundary", {1}, {{"T0", "0"}}});
     model.physics.push_back(physics);
 
-    CaseContext ctx(model, lm, TimeSettings {});
+    CaseContext ctx(model, lm);
     const int order = ctx.element_order(physics, "temperature");
 
     // A DG0 property holding a constant on both domains.

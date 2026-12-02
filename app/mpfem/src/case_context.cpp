@@ -29,10 +29,9 @@ namespace hellofem::app {
                                                  : it->second;
     }
 
-    CaseContext::CaseContext(ModelScript model, LoadedMesh mesh, TimeSettings time)
+    CaseContext::CaseContext(ModelScript model, LoadedMesh mesh)
         : model_(std::move(model))
         , mesh_(std::move(mesh))
-        , time_(std::move(time))
     {
         for (const auto& p : model_.parameters)
             params_[p.name] = p.si;
@@ -100,12 +99,6 @@ namespace hellofem::app {
         std::shared_ptr<const fem::Function<double>> solution)
     {
         solutions_[std::string(symbol)] = std::move(solution);
-    }
-
-    void CaseContext::publish_state(std::string_view symbol,
-        std::shared_ptr<const fem::Function<double>> state)
-    {
-        solutions_[std::string(symbol)] = std::move(state);
     }
 
     std::shared_ptr<const fem::Function<double>> CaseContext::solution(

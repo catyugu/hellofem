@@ -4,8 +4,6 @@
 
 #include "case_context.h"
 
-#include "transient.h"
-
 #include <functional>
 #include <memory>
 #include <span>
@@ -55,18 +53,10 @@ namespace hellofem::app {
         /// result of a solve does not satisfy. Called once per study.
         virtual void initialize(double t0) = 0;
 
-        /// The time stepper of a field the study advances in time, and null
-        /// for one it does not.
-        ///
-        /// The time levels of a study are a case-level decision — every field
-        /// of a level is at the same time, and step size and order are shared
-        /// — so the scheduler drives the steppers rather than stepping a
-        /// field through `solve_level`.
-        virtual TimeStepper* stepper() { return nullptr; }
+        /// The differential equation this field contributes to a transient study.
+        virtual TimeDependentField* transient_solver() { return nullptr; }
 
-        /// Solve the field at time `t` as a stationary problem: what a field
-        /// the study does not advance does at every level, the first one
-        /// included, and what `initialize` prepares there.
+        /// Solve the field's algebraic equations at time `t`.
         virtual void solve_level(double t) = 0;
 
         /// Apply the multiphysics couplings this physics owns. Called once,

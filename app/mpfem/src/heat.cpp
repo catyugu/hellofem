@@ -5,7 +5,6 @@
 
 #include "kernels.h"
 #include "physics_field.h"
-#include "transient.h"
 
 #include <spdlog/spdlog.h>
 
@@ -25,6 +24,7 @@ namespace hellofem::app {
                 : solver_(std::make_shared<HeatTransferSolver>(
                       ctx.mesh().mesh, ctx.mesh().facet_tags, ctx.mesh().cell_tags,
                       ctx.element_order(physics, "temperature")))
+                , transient_(ctx.model().study.transient)
             {
                 // A material law of this physics reads the field's own
                 // solution: declare it before the coefficients are built.
@@ -142,16 +142,7 @@ namespace hellofem::app {
                         unsupported_feature("heat", feature);
                 }
 
-                // The state the rest of the case reads this field at: the one
-                // the stepper samples, so that a coupling or a result at a
-                // time between two levels sees the field there — and
-                // reporting one never writes the solution the stepping is at.
-                if (ctx.model().study.transient)
-                    stepper_ = std::make_unique<TimeStepper>(*solver_, ctx.time_settings());
-                const std::shared_ptr<const fem::Function<double>> state
-                    = stepper_ ? stepper_->sampled() : solver_->solution();
-                variables_ = {scalar_variable("T", "(K)", state)};
-                ctx.publish_state("T", state);
+                variables_ = {scalar_variable("T", "(K)", solver_->solution())};
                 spdlog::info("heat: bound heat transfer");
             }
 
@@ -175,21 +166,16 @@ namespace hellofem::app {
                     ctx.material_property("electricconductivity"));
             }
 
-            TimeStepper* stepper() override { return stepper_.get(); }
+            TimeDependentField* transient_solver() override
+            {
+                return transient_ ? solver_.get() : nullptr;
+            }
 
             void initialize(double t0) override
             {
-                if (not stepper_) {
-                    // A field the study does not advance starts from the
-                    // constraints alone; the level's solve provides its
-                    // values.
-                    solver_->constrain_solution(t0);
-                    return;
-                }
-                // The scheme advances the model's initial values from t0.
-                solver_->apply_initial_condition(t0);
+                if (transient_)
+                    solver_->apply_initial_condition(t0);
                 solver_->constrain_solution(t0);
-                stepper_->start(t0);
             }
 
             void solve_level(double t) override
@@ -205,7 +191,7 @@ namespace hellofem::app {
 
         private:
             std::shared_ptr<HeatTransferSolver> solver_;
-            std::unique_ptr<TimeStepper> stepper_;
+            bool transient_;
             std::vector<Variable> variables_;
         };
 
@@ -330,70 +316,35 @@ namespace hellofem::app {
     }
 
     void HeatTransferSolver::assemble_step(la::MatrixCSR<double>& A,
-        la::Vector<double>& b, const TimeLevel& level)
+        la::Vector<double>& b, const TimeStep& step)
     {
-        const TimeWeights& w = level.weights;
-        const double t = level.time;
-        const auto& history = level.history;
-        const auto& dofmap = *V_->dofmap();
-        const int bs = dofmap.index_map_bs();
-        const bool has_mass = w.a[0] != 0.0;
-
-        auto bcs = make_bcs(temps_, t);
+        auto bcs = make_bcs(temps_, step.time);
         auto rows = marked_rows(bcs);
+        auto& values = A.values();
+        std::ranges::fill(values, 0.0);
+        auto a = add_operator(A, rows, {k_->function()}, kernels::diffusion_scalar);
 
-        // Operators, assembled with the Dirichlet rows zeroed and their
-        // columns kept (the boundary values move to the right-hand side in
-        // impose_dirichlet).
-        la::MatrixCSR<double> M(*pattern_);
-        la::MatrixCSR<double> K(*pattern_);
-        if (has_mass)
-            add_operator(M, rows, {rho_cp_->function()}, kernels::mass_scalar);
-        auto a = add_operator(K, rows, {k_->function()},
-            kernels::diffusion_scalar);
-
-        // Convection Robin mass.
         for (const auto& cv : convections_)
-            add_operator(K, rows, {cv.h->function()}, kernels::convection_mass,
+            add_operator(A, rows, {cv.h->function()}, kernels::convection_mass,
                 {cv.h->boundary()});
-
-        // Thin layers: their own tangential conduction, which the steady
-        // problem carries as well (the mass weight above is zero there).
         for (const auto& layer : thin_layers_)
-            add_operator(K, rows, {layer.ds->function(), layer.k->function()},
+            add_operator(A, rows, {layer.ds->function(), layer.k->function()},
                 kernels::thin_layer_diffusion, {layer.ds->boundary()}, true);
 
-        // LHS operator: a0 M + b0 K.
-        auto& av = A.values();
-        if (has_mass)
-            for (std::size_t i = 0; i < av.size(); ++i)
-                av[i] = w.a[0] * M.values()[i] + w.b[0] * K.values()[i];
-        else
-            for (std::size_t i = 0; i < av.size(); ++i)
-                av[i] = w.b[0] * K.values()[i];
-
-        // Source load of this level.
         b.set(0.0);
         assemble_sources(b);
 
-        // History: b -= (a_k M + b_k K) u^{n+1-k}.
-        la::Vector<double> y(dofmap.index_map, bs);
-        for (std::size_t k = 1; k < w.a.size(); ++k) {
-            if (k > history.size() or history[k - 1] == nullptr)
-                break;
-            const la::Vector<double>& u_k = *history[k - 1];
-            if (w.a[k] != 0.0 and has_mass) {
-                y.set(0.0);
-                M.mult(u_k, y);
-                for (std::size_t i = 0; i < b.array().size(); ++i)
-                    b.array()[i] -= w.a[k] * y.array()[i];
-            }
-            if (w.b[k] != 0.0) {
-                y.set(0.0);
-                K.mult(u_k, y);
-                for (std::size_t i = 0; i < b.array().size(); ++i)
-                    b.array()[i] -= w.b[k] * y.array()[i];
-            }
+        if (step.derivative_weight != 0.0) {
+            // (K + cj M) u = f - M * known.
+            la::MatrixCSR<double> mass(*pattern_);
+            add_operator(mass, rows, {rho_cp_->function()}, kernels::mass_scalar);
+            for (std::size_t i = 0; i < values.size(); ++i)
+                values[i] += step.derivative_weight * mass.values()[i];
+
+            la::Vector<double> negative_history(b.index_map(), b.bs());
+            std::ranges::transform(step.derivative_history, negative_history.array().begin(),
+                [](double value) { return -value; });
+            mass.mult(negative_history, b);
         }
 
         impose_dirichlet(A, b, a, bcs, rows);
@@ -402,8 +353,7 @@ namespace hellofem::app {
     void HeatTransferSolver::assemble_steady(la::MatrixCSR<double>& A,
         la::Vector<double>& b, double t)
     {
-        // The steady problem is the degenerate one-level scheme: K u = f.
-        assemble_step(A, b, steady_level(t));
+        assemble_step(A, b, {t, 0.0, {}});
     }
 
 } // namespace hellofem::app

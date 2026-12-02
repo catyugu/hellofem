@@ -4,7 +4,6 @@
 
 #include "property.h"
 #include "solver.h"
-#include "time_scheme.h"
 
 #include "fem/DirichletBC.h"
 #include "fem/Form.h"
@@ -20,7 +19,9 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <span>
 #include <vector>
 
 namespace hellofem::app {
@@ -67,15 +68,12 @@ namespace hellofem::app {
         std::vector<std::int32_t> cells() const;
 
     protected:
-        /// Solve the system `assemble` builds for the unknown `x`, with this
-        /// field's own solver and settings (see `solve_system`). The solver
-        /// is the field's, so it keeps what it built for an operator across
-        /// the levels of a study.
-        /// @return Iterations used.
-        int solve(
+        /// Solve the assembled system from this field's current state, reusing
+        /// its linear solver across levels.
+        /// @return Iterations used, or no value if the nonlinear solve did not converge.
+        std::optional<int> solve(
             const std::function<void(
-                la::MatrixCSR<double>&, la::Vector<double>&)>& assemble,
-            la::Vector<double>& x);
+                la::MatrixCSR<double>&, la::Vector<double>&)>& assemble);
 
         /// Evaluate the model data that depends on time or on the solution
         /// (material properties, boundary values, source terms) at time `t`,
@@ -191,10 +189,14 @@ namespace hellofem::app {
         int order_ = 1; // element order of the field, sizes the quadrature
     };
 
-    /// A field with a time derivative: it assembles one step of the time
-    /// discretization of its own equation, `M u' + K u = f`, at the new
-    /// level. The weights and the solution history come from the time
-    /// stepping driver.
+    /// At the new time, u' = derivative_weight * u + derivative_history.
+    struct TimeStep {
+        double time;
+        double derivative_weight;
+        std::span<const double> derivative_history;
+    };
+
+    /// A field whose equation contains a first time derivative.
     class TimeDependentField : public FieldSolver {
     public:
         TimeDependentField(std::shared_ptr<const mesh::Mesh<double>> mesh,
@@ -206,17 +208,12 @@ namespace hellofem::app {
         {
         }
 
-        /// Assemble and solve one time step of the field's equation with the
-        /// scheme weights of `level`, from the current state; the model data
-        /// is refreshed at the level time first.
-        /// @return Iterations used.
-        int solve_step(const TimeLevel& level);
+        /// Solve from the current predictor. Returns false on nonlinear nonconvergence.
+        bool solve_step(const TimeStep& step);
 
-        /// Assemble one time step of the field's equation with the scheme
-        /// weights of `level`; the Dirichlet data is taken at the level
-        /// time.
+    private:
         virtual void assemble_step(la::MatrixCSR<double>& A,
-            la::Vector<double>& b, const TimeLevel& level) = 0;
+            la::Vector<double>& b, const TimeStep& step) = 0;
     };
 
 } // namespace hellofem::app

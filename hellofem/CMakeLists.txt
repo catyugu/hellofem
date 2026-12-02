@@ -20,6 +20,8 @@ endif()
 
 target_compile_options(hellofem PRIVATE
     $<$<CXX_COMPILER_FRONTEND_VARIANT:GNU>:-Werror>
+    # Basis documentation contains LaTeX and diagrams ending in backslashes.
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-comment>
 )
 
 install(TARGETS hellofem EXPORT hellofemTargets
