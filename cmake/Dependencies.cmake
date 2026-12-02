@@ -18,6 +18,7 @@ CPMAddPackage(
     NAME spdlog
     GITHUB_REPOSITORY gabime/spdlog
     GIT_TAG v1.17.0
+    SYSTEM YES
     OPTIONS
     "SPDLOG_BUILD_SHARED OFF"
     "SPDLOG_BUILD_EXAMPLE OFF"
@@ -33,14 +34,12 @@ CPMAddPackage(
     NAME Eigen
     GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
     GIT_TAG 5.0.1
+    SYSTEM YES
     OPTIONS
     "BUILD_TESTING OFF"
     "EIGEN_BUILD_DOC OFF"
     "EIGEN_BUILD_PKGCONFIG OFF"
 )
-
-# Eigen 头目录标记为 SYSTEM 的处理放在 hellofem/CMakeLists.txt：
-# Eigen 5.0 中 Eigen3::Eigen 是 ALIAS target，无法在此 set_target_properties。
 
 # ---------------------------------------------------------------------------
 # 3. muparser（表达式解析，应用层使用）
@@ -49,6 +48,7 @@ CPMAddPackage(
     NAME muparser
     GITHUB_REPOSITORY beltoforion/muparser
     GIT_TAG v2.3.5
+    SYSTEM YES
     OPTIONS
     "MUPARSER_BUILD_SAMPLES OFF"
     "MUPARSER_BUILD_EXAMPLES OFF"
@@ -63,6 +63,7 @@ CPMAddPackage(
     NAME Catch2
     GITHUB_REPOSITORY catchorg/Catch2
     GIT_TAG v3.15.3
+    SYSTEM YES
     OPTIONS
     "CATCH_BUILD_TESTING OFF"
     "CATCH_BUILD_EXAMPLES OFF"
@@ -76,6 +77,7 @@ CPMAddPackage(
     NAME oneTBB
     GITHUB_REPOSITORY oneapi-src/oneTBB
     GIT_TAG v2023.1.0
+    SYSTEM YES
     OPTIONS
     "TBB_TEST OFF"
     "TBB_EXAMPLES OFF"
@@ -96,6 +98,7 @@ CPMAddPackage(
     NAME amgcl
     GITHUB_REPOSITORY ddemidov/amgcl
     GIT_TAG 1.5.0
+    SYSTEM YES
 )
 
 # ---------------------------------------------------------------------------

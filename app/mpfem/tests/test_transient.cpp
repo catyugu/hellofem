@@ -411,8 +411,9 @@ TEST_CASE("BDF: the weights follow the steps, the controller the estimates",
         // solution to 3 h (t_1^2 + t_2^2 + t_3^2) = 0.042 at the newest
         // level, which is the value the weight of every dof carries: the
         // factor of 1.1 lowers the estimate by (0.1 + u) / (1.1 + u).
-        const double u = 0.042;
-        REQUIRE(estimate(1e-3, 1.1) == Approx(at_1e3 * (0.1 + u) / (1.1 + u)));
+        const double u_newest = 0.042;
+        REQUIRE(estimate(1e-3, 1.1)
+            == Approx(at_1e3 * (0.1 + u_newest) / (1.1 + u_newest)));
     }
 
     // The orders above the app's range are refused rather than silently
