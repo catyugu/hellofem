@@ -103,7 +103,7 @@ TEST_CASE("Function: interpolate from point values at interpolation points",
                 std::array<std::size_t, 2> {n, 1});
         });
 
-    REQUIRE(u.x()->array()[0] == Approx(0.0)); // corner (0, 0)
+    REQUIRE(u.x()->array()[0] == Approx(0.0).margin(1e-12)); // corner (0, 0)
     REQUIRE(u.x()->array()[1] == Approx(1.0)); // corner (1, 0)
     REQUIRE(u.x()->array()[2] == Approx(2.0)); // corner (0, 1)
     REQUIRE(u.x()->array()[3] == Approx(3.0)); // corner (1, 1)

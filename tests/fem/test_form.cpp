@@ -147,11 +147,11 @@ TEST_CASE("Form: mass matrix of P1 on 2-triangle unit square", "[fem]")
     REQUIRE(K[1 * n + 2] == Approx(1.0 / 12.0));
     REQUIRE(K[1 * n + 3] == Approx(1.0 / 24.0));
     REQUIRE(K[2 * n + 3] == Approx(1.0 / 24.0));
-    REQUIRE(K[0 * n + 3] == Approx(0.0)); // no shared triangle
+    REQUIRE(K[0 * n + 3] == Approx(0.0).margin(1e-12)); // no shared triangle
     // Symmetry.
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)
-            REQUIRE(K[i * n + j] == Approx(K[j * n + i]));
+            REQUIRE(K[i * n + j] == Approx(K[j * n + i]).margin(1e-12));
 }
 
 TEST_CASE("Form: stiffness matrix of P1 on 2-triangle unit square", "[fem]")
@@ -196,16 +196,16 @@ TEST_CASE("Form: stiffness matrix of P1 on 2-triangle unit square", "[fem]")
     REQUIRE(K[0 * n + 0] == Approx(1.0));
     REQUIRE(K[0 * n + 1] == Approx(-0.5));
     REQUIRE(K[0 * n + 2] == Approx(-0.5));
-    REQUIRE(K[0 * n + 3] == Approx(0.0));
+    REQUIRE(K[0 * n + 3] == Approx(0.0).margin(1e-12));
     REQUIRE(K[1 * n + 1] == Approx(1.0));
-    REQUIRE(K[1 * n + 2] == Approx(0.0));
+    REQUIRE(K[1 * n + 2] == Approx(0.0).margin(1e-12));
     REQUIRE(K[1 * n + 3] == Approx(-0.5));
     REQUIRE(K[2 * n + 2] == Approx(1.0));
     REQUIRE(K[2 * n + 3] == Approx(-0.5));
     REQUIRE(K[3 * n + 3] == Approx(1.0));
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)
-            REQUIRE(K[i * n + j] == Approx(K[j * n + i]));
+            REQUIRE(K[i * n + j] == Approx(K[j * n + i]).margin(1e-12));
 }
 
 // The matrix assembly scatters one colour of cells at a time without a lock,

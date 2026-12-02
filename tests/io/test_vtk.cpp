@@ -146,10 +146,18 @@ TEST_CASE("write_vtu writes point data of a function", "[io][vtk]")
     const std::string s = read_file(
         base.parent_path() / (base.stem().string() + "_0.vtu"));
     REQUIRE(s.find("<PointData>") != std::string::npos);
-    REQUIRE(s.find("Name=\"f\"") != std::string::npos);
-    REQUIRE(s.find("RangeMin=\"0") != std::string::npos);
-    // f(1,1) = 3 is the maximum on the unit square.
-    REQUIRE(s.find("RangeMax=\"3") != std::string::npos);
+    const auto field = s.find("Name=\"f\"");
+    REQUIRE(field != std::string::npos);
+    const std::string min_attribute = "RangeMin=\"";
+    const std::string max_attribute = "RangeMax=\"";
+    const auto min = s.find(min_attribute, field);
+    const auto max = s.find(max_attribute, field);
+    REQUIRE(min != std::string::npos);
+    REQUIRE(max != std::string::npos);
+    REQUIRE(std::stod(s.substr(min + min_attribute.size()))
+        == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::stod(s.substr(max + max_attribute.size()))
+        == Catch::Approx(3.0).margin(1e-12));
 }
 
 TEST_CASE("VTKFile writes a time series (.pvd)", "[io][vtk]")
