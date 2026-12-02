@@ -10,6 +10,7 @@
 #include <atstep/stepper.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <span>
@@ -17,6 +18,22 @@
 #include <utility>
 
 namespace hellofem::app {
+
+    atstep::TimeStepper<std::vector<double>>::Norm study_error_norm(
+        const atstep::ErrorTest& error_test, std::size_t stepped, std::size_t fields)
+    {
+        using State = std::vector<double>;
+        const auto field_norm = atstep::TimeStepper<State>::default_norm(error_test);
+        const double stepped_fields = static_cast<double>(stepped);
+        const double study_fields = static_cast<double>(fields);
+        return [field_norm, stepped_fields, study_fields](const State& error,
+                   const State& accepted, const State& returned,
+                   std::size_t steps) {
+            return field_norm(error, accepted, returned, steps)
+                * std::sqrt(stepped_fields / study_fields);
+        };
+    }
+
     CaseScheduler::CaseScheduler(ModelScript model, LoadedMesh mesh,
         std::optional<atstep::Settings> time)
         : time_(std::move(time))
@@ -159,7 +176,9 @@ namespace hellofem::app {
                     history = history.subspan(size);
                 }
                 return true;
-            });
+            },
+            study_error_norm(
+                settings.error, differential.size(), fields_.size()));
 
         atstep::RunHooks<State> hooks;
         hooks.on_store = [&](double time, const State& state, bool) {

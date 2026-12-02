@@ -257,6 +257,34 @@ TEST_CASE("CaseScheduler: the model's physics drives the solved fields",
     }
 }
 
+TEST_CASE("A study's error norm averages over its fields", "[app][scheduler]")
+{
+    // COMSOL's error norm is `(1/M) sum_j (1/N_j) sum_i (e_i/W_i)^2` over the
+    // M dependent variables of the study, one per physics interface. The
+    // state the stepper sees holds the fields the study advances, so a study
+    // over three interfaces, one of which steps, holds that field to a norm
+    // sqrt(3) below the one-field norm — and a study whose fields all step is
+    // held to the plain one.
+    atstep::ErrorTest error;
+    error.relative = 1e-2;
+    const std::vector<double> estimate {0.4, -0.2};
+    const std::vector<double> accepted {2.0, 4.0};
+    const std::vector<double> returned {2.0, 4.0};
+    const double alone = atstep::TimeStepper<std::vector<double>>::default_norm(error)(
+        estimate, accepted, returned, 8);
+
+    const double one_of_one = study_error_norm(error, 1, 1)(
+        estimate, accepted, returned, 8);
+    const double one_of_three = study_error_norm(error, 1, 3)(
+        estimate, accepted, returned, 8);
+    const double all_of_three = study_error_norm(error, 3, 3)(
+        estimate, accepted, returned, 8);
+
+    REQUIRE(one_of_one == Approx(alone));
+    REQUIRE(all_of_three == Approx(alone));
+    REQUIRE(one_of_three == Approx(alone / std::sqrt(3.0)));
+}
+
 TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the result",
     "[app][scheduler]")
 {
