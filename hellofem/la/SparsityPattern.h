@@ -14,6 +14,14 @@
 
 namespace hellofem::la {
 
+    /// Immutable once a matrix or finalized sparsity pattern publishes it.
+    template <typename Columns = std::vector<std::int32_t>,
+        typename Offsets = std::vector<std::int64_t>>
+    struct CsrGraph {
+        Columns columns;
+        Offsets offsets;
+    };
+
     /// Sparsity pattern data structure used to initialize sparse matrices.
     ///
     /// Non-zero locations are inserted at scalar-block indices in
@@ -81,6 +89,9 @@ namespace hellofem::la {
         std::pair<std::span<const std::int32_t>, std::span<const std::int64_t>>
         graph() const;
 
+        /// Share ownership of the finalized CSR graph with assembled matrices.
+        const std::shared_ptr<const CsrGraph<>>& shared_graph() const;
+
     private:
         // Index maps for rows and columns
         std::array<std::shared_ptr<const common::IndexMap>, 2> _index_maps;
@@ -94,8 +105,7 @@ namespace hellofem::la {
         std::vector<std::int32_t> _cache_cols;
 
         // Finalized CSR: column indices and row offsets
-        std::vector<std::int32_t> _edges;
-        std::vector<std::int64_t> _offsets;
+        std::shared_ptr<const CsrGraph<>> _graph;
     };
 
 } // namespace hellofem::la

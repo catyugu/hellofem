@@ -152,7 +152,7 @@ namespace hellofem::app {
         // second-order mesh gives a large, ill-conditioned system, and the
         // blocked AMG hierarchy needs far more Krylov iterations for it than
         // for a scalar field. Measured on every solid case: see the report.
-        linear_.solver_type = "direct";
+        linear_.solver_type = "superlu.lu";
     }
 
     void SolidMechanicsSolver::set_thermal_expansion(

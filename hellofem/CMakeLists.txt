@@ -12,8 +12,7 @@ target_include_directories(hellofem PUBLIC
 
 target_link_libraries(hellofem PUBLIC hellofem_options spdlog::spdlog TBB::tbb Eigen3::Eigen amgcl::amgcl)
 
-# MKL / PARDISO（可选，见 cmake/Dependencies.cmake）：未配置 MKL 时该 target
-# 不存在，la 里也就没有 pardiso 预条件器。
+target_link_libraries(hellofem PRIVATE superlu)
 if(TARGET hellofem_mkl)
     target_link_libraries(hellofem PUBLIC hellofem_mkl)
 endif()

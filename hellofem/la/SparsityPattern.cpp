@@ -54,7 +54,7 @@ namespace hellofem::la {
 
     void SparsityPattern::insert(std::int32_t row, std::int32_t col)
     {
-        if (!_offsets.empty())
+        if (_graph)
             throw std::runtime_error("Cannot insert into sparsity pattern. It "
                                      "has already been finalized");
         assert(_index_maps[0]);
@@ -65,7 +65,7 @@ namespace hellofem::la {
     void SparsityPattern::insert(std::span<const std::int32_t> rows,
         std::span<const std::int32_t> cols)
     {
-        if (!_offsets.empty())
+        if (_graph)
             throw std::runtime_error("Cannot insert into sparsity pattern. It "
                                      "has already been finalized");
         assert(_index_maps[0]);
@@ -77,7 +77,7 @@ namespace hellofem::la {
 
     void SparsityPattern::insert_diagonal(std::span<const std::int32_t> rows)
     {
-        if (!_offsets.empty())
+        if (_graph)
             throw std::runtime_error("Cannot insert into sparsity pattern. It "
                                      "has already been finalized");
         assert(_index_maps[0]);
@@ -95,7 +95,7 @@ namespace hellofem::la {
 
     void SparsityPattern::finalize()
     {
-        if (!_offsets.empty())
+        if (_graph)
             throw std::runtime_error("Sparsity pattern has already been "
                                      "finalized.");
 
@@ -116,9 +116,12 @@ namespace hellofem::la {
         const std::int32_t num_cols = _index_maps[1]->size_local();
         std::vector<std::int32_t> last_seen(num_cols, -1);
 
-        _edges.reserve(cache_cols.size());
-        _offsets.reserve(num_rows + 1);
-        _offsets.push_back(0);
+        auto graph = std::make_shared<CsrGraph<>>();
+        auto& edges = graph->columns;
+        auto& offsets = graph->offsets;
+        edges.reserve(cache_cols.size());
+        offsets.reserve(num_rows + 1);
+        offsets.push_back(0);
         std::vector<std::int32_t> row;
         for (std::int32_t i = 0; i < num_rows; ++i) {
             row.clear();
@@ -130,27 +133,32 @@ namespace hellofem::la {
                 }
             }
             std::ranges::sort(row);
-            _edges.insert(_edges.end(), row.begin(), row.end());
-            _offsets.push_back(_offsets.back() + row.size());
+            edges.insert(edges.end(), row.begin(), row.end());
+            offsets.push_back(offsets.back() + row.size());
         }
 
-        _edges.shrink_to_fit();
-        _offsets.shrink_to_fit();
+        edges.shrink_to_fit();
+        offsets.shrink_to_fit();
+        _graph = std::move(graph);
     }
 
     std::int64_t SparsityPattern::num_nonzeros() const
     {
-        if (_offsets.empty())
-            throw std::runtime_error("Sparsity pattern has not been finalized.");
-        return _edges.size();
+        return shared_graph()->columns.size();
     }
 
     std::pair<std::span<const std::int32_t>, std::span<const std::int64_t>>
     SparsityPattern::graph() const
     {
-        if (_offsets.empty())
+        const auto& graph = shared_graph();
+        return {graph->columns, graph->offsets};
+    }
+
+    const std::shared_ptr<const CsrGraph<>>& SparsityPattern::shared_graph() const
+    {
+        if (not _graph)
             throw std::runtime_error("Sparsity pattern has not been finalized.");
-        return {_edges, _offsets};
+        return _graph;
     }
 
 } // namespace hellofem::la

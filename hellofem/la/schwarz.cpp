@@ -20,8 +20,7 @@ namespace hellofem::la {
 
     template <typename T>
     struct SchwarzPreconditioner<T>::Impl {
-        // Local factorization of each subdomain, by the la layer's direct
-        // backend (MKL PARDISO where the build has MKL).
+        // Local factors of the subdomain matrices.
         std::vector<std::unique_ptr<DirectSolver>> solvers;
         // Row index (in the scalar matrix) of each local row, per
         // subdomain: defines the restriction R_s and prolongation R_s^T.
@@ -149,7 +148,9 @@ namespace hellofem::la {
 
         for (std::size_t p = 0; p < _impl->sub.size(); ++p) {
             MatrixCSR<double> E = extract_submatrix(_S, _impl->sub[p]);
-            _impl->solvers[p] = std::make_unique<DirectSolver>(E);
+            auto solver = std::make_unique<DirectSolver>("superlu.lu", E);
+            solver->factorize(E.values());
+            _impl->solvers[p] = std::move(solver);
         }
     }
 

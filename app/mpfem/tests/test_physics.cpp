@@ -1142,7 +1142,7 @@ TEST_CASE("solve_system: an iterate left at the iteration cap is refused",
     pattern.finalize();
     la::LinearSolver<double> inner;
     la::LinearSettings settings;
-    settings.solver_type = "cg";
+    settings.solver_type = "hellofem.cg";
     settings.rtol = 1e-12;
     settings.atol = 1e-14;
     settings.max_iterations = 2000;
