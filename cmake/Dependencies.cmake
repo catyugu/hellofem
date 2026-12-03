@@ -143,7 +143,6 @@ CPMAddPackage(
     GITHUB_REPOSITORY xiaoyeli/superlu
     GIT_TAG v7.0.1
     SYSTEM YES
-    EXCLUDE_FROM_ALL YES
     OPTIONS
     "enable_internal_blaslib ON"
     "enable_single OFF"
