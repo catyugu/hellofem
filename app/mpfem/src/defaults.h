@@ -48,6 +48,22 @@ namespace hellofem::app {
     inline constexpr double electric_time_tolerance = 1e-2;
     inline constexpr double solid_time_tolerance = 1e-3;
 
+    /// COMSOL's absolute tolerance of a time-dependent solver: the
+    /// "Absolute tolerance" of its error test, a value of its own and not a
+    /// factor of the study's relative tolerance. The default is 0.001, which
+    /// is also `0.1 * 1e-2` — the factor of the default relative tolerance —
+    /// so the two readings coincide where that factor was read off and part
+    /// below it. At the electric-thermal-structural set's 1e-3, a factor of
+    /// the study tolerance is ten times tighter than the reference's.
+    ///
+    /// Measured on this install (COMSOL 6.2.0.290) against
+    /// EcTSmBusbarTransient, whose solver log records the reference's own
+    /// steps: with this value the app reproduces its table step for step
+    /// (18 steps, `0.6, 0.6, 1.2, 2.4, 4.8, 9.6, 19.2, 19.2, 38.4, 38.4,
+    /// 60, ...`); with `0.1 * rtol` it holds the 9.6 s step the reference
+    /// doubles and runs one doubling behind for the whole run.
+    inline constexpr double solver_absolute_tolerance = 1e-3;
+
     // COMSOL's tolerance levels, and where the app carries each of them.
     //
     // COMSOL nests four tolerances, and a comparison against a reference is

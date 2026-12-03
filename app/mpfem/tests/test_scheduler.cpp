@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "case_scheduler.h"
-#include "defaults.h"
 #include "catch2/catch_approx.hpp"
 #include "catch2/catch_test_macros.hpp"
+#include "defaults.h"
 #include "fixture.h"
 #include "physics_field.h"
 
@@ -168,6 +168,34 @@ TEST_CASE("A study takes the tightest time tolerance its physics recommend",
     // a study of no physics has none either.
     REQUIRE_THROWS(study_time_tolerance({}));
     REQUIRE_THROWS(study_time_tolerance({Physics {"ff", "FluidFlow", {}, {}}}));
+}
+
+TEST_CASE("A study resolves COMSOL's time settings", "[app][scheduler]")
+{
+    // The study step's relative tolerance where the model states one, the
+    // physics interfaces' tightest otherwise, the heat study's maximum BDF
+    // order of two, and COMSOL's absolute tolerance — which is a value of its
+    // own, not the factor of the relative tolerance that coincides with it at
+    // the default 1e-2. Measured on EcTSmBusbarTransient: the reference's own
+    // step table is reproduced with 0.001 and not with 0.1 * rtol.
+    ModelScript model;
+    model.physics = {Physics {"ht", "HeatTransfer", {}, {}},
+        Physics {"ec", "ConductiveMedia", {}, {}},
+        Physics {"solid", "SolidMechanics", {}, {}}};
+
+    const atstep::Settings physics_controlled = study_time_settings(model);
+    REQUIRE(physics_controlled.error.relative == solid_time_tolerance);
+    REQUIRE(physics_controlled.error.absolute.kind
+        == atstep::AbsoluteTolerance::Kind::manual);
+    REQUIRE(physics_controlled.error.absolute.value == solver_absolute_tolerance);
+    REQUIRE(std::get<atstep::AdaptiveSteps>(physics_controlled.steps).max_order == 2);
+
+    // A model that sets its own tolerance replaces the physics' resolution.
+    model.study.user_tolerance = true;
+    model.study.tolerance = 5e-4;
+    REQUIRE(study_time_settings(model).error.relative == Approx(5e-4));
+    REQUIRE(study_time_settings(model).error.absolute.value
+        == solver_absolute_tolerance);
 }
 
 TEST_CASE("A heat-only study is held to the physics' tolerance, not the tightest",

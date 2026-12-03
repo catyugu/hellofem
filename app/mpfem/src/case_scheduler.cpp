@@ -3,6 +3,7 @@
 
 #include "case_scheduler.h"
 
+#include "defaults.h"
 #include "mesh/utils.h"
 #include "spdlog/spdlog.h"
 #include "units.h"
@@ -18,6 +19,18 @@
 #include <utility>
 
 namespace hellofem::app {
+
+    atstep::Settings study_time_settings(const ModelScript& model)
+    {
+        atstep::Settings settings;
+        settings.error.relative = model.study.tolerance
+            ? *model.study.tolerance
+            : study_time_tolerance(model.physics);
+        settings.error.absolute
+            = {atstep::AbsoluteTolerance::Kind::manual, solver_absolute_tolerance};
+        std::get<atstep::AdaptiveSteps>(settings.steps).max_order = 2;
+        return settings;
+    }
 
     atstep::TimeStepper<std::vector<double>>::Norm study_error_norm(
         const atstep::ErrorTest& error_test, std::size_t stepped, std::size_t fields)
@@ -119,13 +132,7 @@ namespace hellofem::app {
     {
         using State = std::vector<double>;
 
-        atstep::Settings settings = time_.value_or(atstep::Settings {});
-        if (not time_) {
-            settings.error.relative = model().study.tolerance
-                ? *model().study.tolerance
-                : study_time_tolerance(model().physics);
-            std::get<atstep::AdaptiveSteps>(settings.steps).max_order = 2;
-        }
+        atstep::Settings settings = time_.value_or(study_time_settings(model()));
 
         std::vector<TimeDependentField*> differential;
         std::vector<PhysicsField*> algebraic;
@@ -156,8 +163,7 @@ namespace hellofem::app {
                 field->solve_level(time);
         };
 
-        atstep::TimeStepper<State> stepper(settings,
-            [&](const atstep::StepRequest<State>& request, State& state) {
+        atstep::TimeStepper<State> stepper(settings, [&](const atstep::StepRequest<State>& request, State& state) {
                 // Every attempt starts from the stepper's predictor. Algebraic
                 // couplings see that predictor at the trial time.
                 load_state(state);
@@ -175,10 +181,7 @@ namespace hellofem::app {
                     unknown = unknown.subspan(size);
                     history = history.subspan(size);
                 }
-                return true;
-            },
-            study_error_norm(
-                settings.error, differential.size(), fields_.size()));
+                return true; }, study_error_norm(settings.error, differential.size(), fields_.size()));
 
         atstep::RunHooks<State> hooks;
         hooks.on_store = [&](double time, const State& state, bool) {

@@ -19,6 +19,13 @@
 
 namespace hellofem::app {
 
+    /// The time settings of a model's transient study: the study step's own
+    /// relative tolerance where `usertol` turns the physics control off, the
+    /// tightest of its physics interfaces' values otherwise (`defaults.h`),
+    /// COMSOL's absolute tolerance, and the heat study's maximum BDF order of
+    /// two.
+    atstep::Settings study_time_settings(const ModelScript& model);
+
     /// The error norm of a transient study over `fields` physics interfaces,
     /// `stepped` of which the study advances.
     ///
