@@ -7,8 +7,9 @@
 #include "model_script.h"
 #include "physics_field.h"
 
-#include <atstep/settings.hpp>
+#include <atstep/stepper.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -17,6 +18,36 @@
 #include <vector>
 
 namespace hellofem::app {
+
+    /// The time settings of a model's transient study: the study step's own
+    /// relative tolerance where `usertol` turns the physics control off, the
+    /// tightest of its physics interfaces' values otherwise (`defaults.h`),
+    /// COMSOL's absolute tolerance, and the heat study's maximum BDF order of
+    /// two.
+    atstep::Settings study_time_settings(const ModelScript& model);
+
+    /// The error norm of a transient study over `fields` physics interfaces,
+    /// `stepped` of which the study advances.
+    ///
+    /// COMSOL's norm is `(1/M) sum_j (1/N_j) sum_i (e_i/W_i)^2` over the M
+    /// dependent variables of the study, one per physics interface: a field
+    /// enters it as its own mean square divided by the study's field count, so
+    /// a field of many degrees of freedom does not outvote one of few. A field
+    /// the study does not advance — an algebraic one, solved at every level —
+    /// carries no truncation error of its own, and still divides the norm. The
+    /// stepper sees the fields that advance alone, so its norm is
+    /// `sqrt(fields / stepped)` times the study's.
+    ///
+    /// The count decides whether a step is held where the reference doubles
+    /// it: measured on EcTSmBusbarTransient, a norm over the advancing field
+    /// alone holds the step at 9.6 s, and the trajectory that follows lands
+    /// two of the case's 63 columns outside its tolerance.
+    /// @param[in] error The study's tolerance, whose variables partition the
+    ///   state into the `stepped` fields, in state order.
+    /// @param[in] stepped The fields the study advances.
+    /// @param[in] fields The physics interfaces of the study.
+    atstep::TimeStepper<std::vector<double>>::Norm study_error_norm(
+        const atstep::ErrorTest& error, std::size_t stepped, std::size_t fields);
 
     /// Builds the model's registered physics fields, runs the study and
     /// exports the results in COMSOL's Data format.

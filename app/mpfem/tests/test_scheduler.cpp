@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "case_scheduler.h"
-#include "defaults.h"
 #include "catch2/catch_approx.hpp"
 #include "catch2/catch_test_macros.hpp"
+#include "defaults.h"
 #include "fixture.h"
 #include "physics_field.h"
 
@@ -170,6 +170,34 @@ TEST_CASE("A study takes the tightest time tolerance its physics recommend",
     REQUIRE_THROWS(study_time_tolerance({Physics {"ff", "FluidFlow", {}, {}}}));
 }
 
+TEST_CASE("A study resolves COMSOL's time settings", "[app][scheduler]")
+{
+    // The study step's relative tolerance where the model states one, the
+    // physics interfaces' tightest otherwise, the heat study's maximum BDF
+    // order of two, and COMSOL's absolute tolerance — which is a value of its
+    // own, not the factor of the relative tolerance that coincides with it at
+    // the default 1e-2. Measured on EcTSmBusbarTransient: the reference's own
+    // step table is reproduced with 0.001 and not with 0.1 * rtol.
+    ModelScript model;
+    model.physics = {Physics {"ht", "HeatTransfer", {}, {}},
+        Physics {"ec", "ConductiveMedia", {}, {}},
+        Physics {"solid", "SolidMechanics", {}, {}}};
+
+    const atstep::Settings physics_controlled = study_time_settings(model);
+    REQUIRE(physics_controlled.error.relative == solid_time_tolerance);
+    REQUIRE(physics_controlled.error.absolute.kind
+        == atstep::AbsoluteTolerance::Kind::manual);
+    REQUIRE(physics_controlled.error.absolute.value == solver_absolute_tolerance);
+    REQUIRE(std::get<atstep::AdaptiveSteps>(physics_controlled.steps).max_order == 2);
+
+    // A model that sets its own tolerance replaces the physics' resolution.
+    model.study.user_tolerance = true;
+    model.study.tolerance = 5e-4;
+    REQUIRE(study_time_settings(model).error.relative == Approx(5e-4));
+    REQUIRE(study_time_settings(model).error.absolute.value
+        == solver_absolute_tolerance);
+}
+
 TEST_CASE("A heat-only study is held to the physics' tolerance, not the tightest",
     "[app][scheduler]")
 {
@@ -255,6 +283,34 @@ TEST_CASE("CaseScheduler: the model's physics drives the solved fields",
         REQUIRE(rows.front()[3 + static_cast<std::size_t>(steps)]
             == Approx(1.0).margin(5e-3));
     }
+}
+
+TEST_CASE("A study's error norm averages over its fields", "[app][scheduler]")
+{
+    // COMSOL's error norm is `(1/M) sum_j (1/N_j) sum_i (e_i/W_i)^2` over the
+    // M dependent variables of the study, one per physics interface. The
+    // state the stepper sees holds the fields the study advances, so a study
+    // over three interfaces, one of which steps, holds that field to a norm
+    // sqrt(3) below the one-field norm — and a study whose fields all step is
+    // held to the plain one.
+    atstep::ErrorTest error;
+    error.relative = 1e-2;
+    const std::vector<double> estimate {0.4, -0.2};
+    const std::vector<double> accepted {2.0, 4.0};
+    const std::vector<double> returned {2.0, 4.0};
+    const double alone = atstep::TimeStepper<std::vector<double>>::default_norm(error)(
+        estimate, accepted, returned, 8);
+
+    const double one_of_one = study_error_norm(error, 1, 1)(
+        estimate, accepted, returned, 8);
+    const double one_of_three = study_error_norm(error, 1, 3)(
+        estimate, accepted, returned, 8);
+    const double all_of_three = study_error_norm(error, 3, 3)(
+        estimate, accepted, returned, 8);
+
+    REQUIRE(one_of_one == Approx(alone));
+    REQUIRE(all_of_three == Approx(alone));
+    REQUIRE(one_of_three == Approx(alone / std::sqrt(3.0)));
 }
 
 TEST_CASE("CaseScheduler: the step modes place the steps, the store mode the result",
