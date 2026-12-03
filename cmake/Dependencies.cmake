@@ -113,7 +113,7 @@ CPMAddPackage(
 )
 
 # ---------------------------------------------------------------------------
-# 8. MKL / PARDISO（直接稀疏解，可选）
+# 8. SuperLU and optional MKL/PARDISO sparse solvers
 #    没有它也能构建，只是 la 里没有 pardiso 预条件器。用 HELLOFEM_MKL_ROOT
 #    指向包含 include/ 与 lib/ 的安装位置（例如 conda 环境），或设置 MKLROOT。
 # ---------------------------------------------------------------------------
@@ -137,3 +137,20 @@ if(HELLOFEM_MKL_ROOT)
             "mkl.h or mkl_rt: PARDISO disabled.")
     endif()
 endif()
+
+CPMAddPackage(
+    NAME SuperLU
+    GITHUB_REPOSITORY xiaoyeli/superlu
+    GIT_TAG v7.0.1
+    SYSTEM YES
+    EXCLUDE_FROM_ALL YES
+    OPTIONS
+    "enable_internal_blaslib ON"
+    "enable_single OFF"
+    "enable_complex OFF"
+    "enable_complex16 OFF"
+    "enable_examples OFF"
+    "enable_fortran OFF"
+    "enable_tests OFF"
+    "XSDK_INDEX_SIZE 64"
+)

@@ -7,29 +7,27 @@
 #include "Vector.h"
 
 #include <memory>
+#include <span>
+#include <string_view>
 
 namespace hellofem::la {
 
-    /// Direct solve of `A x = b` by a sparse factorization.
-    ///
-    /// The factorization is MKL PARDISO where the build has MKL, and Eigen's
-    /// SparseLU otherwise; a caller asks for a direct solve and does not name
-    /// a library. It is the backend for the systems a factorization suits
-    /// better than an iteration — an operator that is expensive to
-    /// precondition, or a solve so small that an iteration is all overhead —
-    /// and it is what a subdomain solve of the additive Schwarz preconditioner
-    /// uses.
+    /// Sparse symbolic analysis and numerical factorization for a named method.
     class DirectSolver {
     public:
-        /// Factorize `A`.
-        explicit DirectSolver(const MatrixCSR<double>& A);
-
+        /// Analyze a square matrix's pattern for superlu.lu, eigen.ldlt
+        /// (symmetric positive definite), mkl.lu, or mkl.ldlt (symmetric).
+        /// The MKL methods require an MKL-enabled build.
+        DirectSolver(std::string_view method, const MatrixCSR<double>& A);
         ~DirectSolver();
 
         DirectSolver(const DirectSolver&) = delete;
         DirectSolver& operator=(const DirectSolver&) = delete;
 
-        /// Solve `A x = b` with the factorization. `x` is overwritten.
+        /// Factorize values in the analyzed matrix's original CSR layout.
+        void factorize(std::span<const double> values);
+
+        /// Solve A x = b with the most recent successful factorization.
         void solve(Vector<double>& x, const Vector<double>& b) const;
 
     private:

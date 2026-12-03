@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "la/KrylovSolver.h"
+#include "la/LinearSolver.h"
 #include "la/MatrixCSR.h"
 #include "la/Vector.h"
 
@@ -87,6 +88,87 @@ namespace {
     }
 
 } // namespace
+
+TEST_CASE("Named LU refactorizes changed values and changed patterns", "[la]")
+{
+    auto A = make_matrix(3, {{0, 1, 2.0}, {1, 0, 3.0}, {1, 1, 4.0},
+                                  {1, 2, 0.0}, {2, 2, 5.0}});
+    la::LinearSettings settings;
+    settings.solver_type = "superlu.lu";
+    la::LinearSolver<double> solver;
+    la::Vector<double> b(imap(3), 1);
+    la::Vector<double> x(imap(3), 1);
+
+    b.array() = {4.0, 11.0, 15.0};
+    CHECK(solver.solve(A, x, b, false, settings) == 0);
+    CHECK(x[0] == Catch::Approx(1.0));
+    CHECK(x[1] == Catch::Approx(2.0));
+    CHECK(x[2] == Catch::Approx(3.0));
+    CHECK(b.array() == std::vector<double> {4.0, 11.0, 15.0});
+
+    // A stored zero can become nonzero within one symbolic pattern.
+    A.values()[3] = 1.0;
+    CHECK(solver.solve(A, x, b, false, settings) == 0);
+    CHECK(x[0] == Catch::Approx(0.0).margin(1e-14));
+
+    // The count and order of values stay the same, but a column moves.
+    const auto B = make_matrix(3, {{0, 2, 2.0}, {1, 0, 3.0}, {1, 1, 4.0},
+                                      {1, 2, 1.0}, {2, 1, 5.0}});
+    CHECK(solver.solve(B, x, b, false, settings) == 0);
+    CHECK(x[0] == Catch::Approx(-1.0));
+    CHECK(x[1] == Catch::Approx(3.0));
+    CHECK(x[2] == Catch::Approx(2.0));
+
+    settings.solver_type = "direct";
+    CHECK_THROWS_AS(solver.solve(A, x, b, false, settings), std::runtime_error);
+#ifndef HELLOFEM_WITH_PARDISO
+    settings.solver_type = "mkl.lu";
+    CHECK_THROWS_AS(solver.solve(A, x, b, false, settings), std::runtime_error);
+#endif
+}
+
+TEST_CASE("Named LDLT methods factorize symmetric matrices and update their values", "[la]")
+{
+    const auto solved = [](std::string_view method) {
+        auto A = make_matrix(2, {{0, 0, 4.0}, {0, 1, 1.0}, {1, 0, 1.0}, {1, 1, 3.0}});
+        la::LinearSettings settings;
+        settings.solver_type = method;
+        la::LinearSolver<double> solver;
+        la::Vector<double> b(imap(2), 1);
+        la::Vector<double> x(imap(2), 1);
+
+        b.array() = {6.0, 7.0};
+        CHECK(solver.solve(A, x, b, false, settings) == 0);
+        CHECK(x[0] == Catch::Approx(1.0));
+        CHECK(x[1] == Catch::Approx(2.0));
+
+        A.values()[0] = 6.0;
+        b.array() = {8.0, 7.0};
+        CHECK(solver.solve(A, x, b, false, settings) == 0);
+        CHECK(x[0] == Catch::Approx(1.0));
+        CHECK(x[1] == Catch::Approx(2.0));
+    };
+    solved("eigen.ldlt");
+#ifdef HELLOFEM_WITH_PARDISO
+    solved("mkl.ldlt");
+    solved("mkl.lu");
+#endif
+}
+
+TEST_CASE("Matrices on one finalized pattern share the graph and own their values", "[la]")
+{
+    la::SparsityPattern pattern(imap(2));
+    pattern.insert(0, 1);
+    pattern.insert(1, 0);
+    pattern.finalize();
+
+    la::MatrixCSR<double> A(pattern);
+    const la::MatrixCSR<double> B(pattern);
+    CHECK(A.cols().data() == pattern.graph().first.data());
+    CHECK(A.row_ptr().data() == B.row_ptr().data());
+    A.values()[0] = 3.0;
+    CHECK(B.values()[0] == 0.0);
+}
 
 TEST_CASE("Vector: set, array, norms and inner product", "[la]")
 {

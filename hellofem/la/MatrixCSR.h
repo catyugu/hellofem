@@ -20,6 +20,7 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -219,6 +220,7 @@ namespace hellofem::la {
 
         /// Row pointer container type
         using rowptr_container_type = RowPtrContainer;
+        using Graph = CsrGraph<ColContainer, RowPtrContainer>;
 
         /// Build a matrix from a finalized sparsity pattern, with all
         /// values initialized to zero.
@@ -232,7 +234,9 @@ namespace hellofem::la {
             BlockMode mode = BlockMode::compact)
             : _index_maps({pattern.index_map(0), pattern.index_map(1)}), _block_mode(mode), _bs({pattern.block_size(0), pattern.block_size(1)})
         {
-            auto [edges, offsets] = pattern.graph();
+            const auto& graph = pattern.shared_graph();
+            const auto& edges = graph->columns;
+            const auto& offsets = graph->offsets;
 
             if (mode == BlockMode::expanded) {
                 const std::int32_t nrows = _index_maps[0]->size_local();
@@ -266,16 +270,25 @@ namespace hellofem::la {
                                 cols_b.push_back(c * bs1 + i1);
                     }
                 }
-                _cols.assign(cols_b.begin(), cols_b.end());
-                _row_ptr.assign(row_ptr_b.begin(), row_ptr_b.end());
-                _data.assign(static_cast<std::size_t>(_row_ptr.back()), 0);
+                auto expanded = std::make_shared<Graph>();
+                expanded->columns.assign(cols_b.begin(), cols_b.end());
+                expanded->offsets.assign(row_ptr_b.begin(), row_ptr_b.end());
+                _graph = std::move(expanded);
+                _data.assign(static_cast<std::size_t>(row_ptr().back()), 0);
                 return;
             }
 
-            _cols.assign(edges.begin(), edges.end());
-            _row_ptr.assign(offsets.begin(), offsets.end());
+            if constexpr (std::is_same_v<Graph, CsrGraph<>>) {
+                _graph = graph;
+            }
+            else {
+                auto copy = std::make_shared<Graph>();
+                copy->columns.assign(edges.begin(), edges.end());
+                copy->offsets.assign(offsets.begin(), offsets.end());
+                _graph = std::move(copy);
+            }
             _data.assign(
-                static_cast<std::size_t>(_row_ptr.back()) * _bs[0] * _bs[1], 0);
+                static_cast<std::size_t>(row_ptr().back()) * _bs[0] * _bs[1], 0);
         }
 
         /// Copy constructor
@@ -286,7 +299,11 @@ namespace hellofem::la {
 
         /// Default constructor: an empty matrix with null index maps (used
         /// internally by `to_scalar`).
-        MatrixCSR() = default;
+        MatrixCSR()
+        {
+            static const auto empty = std::make_shared<const Graph>();
+            _graph = empty;
+        }
 
         /// Copy assignment
         MatrixCSR& operator=(const MatrixCSR& A) = default;
@@ -303,8 +320,8 @@ namespace hellofem::la {
         void mult(const Vector<T>& x, Vector<T>& y) const
         {
             std::span<const T> values(_data);
-            std::span<const std::int64_t> row_ptr(_row_ptr);
-            std::span<const std::int32_t> cols(_cols);
+            std::span<const std::int64_t> row_ptr(this->row_ptr());
+            std::span<const std::int32_t> cols(this->cols());
             std::span<const T> xa(x.array());
             std::span<T> ya(y.array());
             impl::spmv(values, row_ptr, cols, xa, ya, _bs[0], _bs[1]);
@@ -314,8 +331,8 @@ namespace hellofem::la {
         void multT(const Vector<T>& x, Vector<T>& y) const
         {
             std::span<const T> values(_data);
-            std::span<const std::int64_t> row_ptr(_row_ptr);
-            std::span<const std::int32_t> cols(_cols);
+            std::span<const std::int64_t> row_ptr(this->row_ptr());
+            std::span<const std::int32_t> cols(this->cols());
             std::span<const T> xa(x.array());
             std::span<T> ya(y.array());
             impl::spmvT(values, row_ptr, cols, xa, ya, _bs[0], _bs[1]);
@@ -330,17 +347,17 @@ namespace hellofem::la {
             std::span<const std::int32_t> cols)
         {
             auto op = [](value_type& a, value_type b) { a = b; };
-            std::span<const std::int64_t> row_ptr(_row_ptr);
+            std::span<const std::int64_t> row_ptr(this->row_ptr());
             if (_bs[0] == BS0 and _bs[1] == BS1)
                 impl::insert_csr<value_type, BS0, BS1>(
-                    _data, _cols, row_ptr, x, rows, cols, op);
+                    _data, this->cols(), row_ptr, x, rows, cols, op);
             else if (_bs[0] == 1 and _bs[1] == 1)
                 impl::insert_blocked_csr<value_type, BS0, BS1>(
-                    _data, _cols, row_ptr, x, rows, cols, op);
+                    _data, this->cols(), row_ptr, x, rows, cols, op);
             else {
                 assert(BS0 == 1 and BS1 == 1);
                 impl::insert_nonblocked_csr<value_type>(
-                    _data, _cols, row_ptr, x, rows, cols, op, _bs[0], _bs[1]);
+                    _data, this->cols(), row_ptr, x, rows, cols, op, _bs[0], _bs[1]);
             }
         }
 
@@ -351,17 +368,17 @@ namespace hellofem::la {
             std::span<const std::int32_t> cols)
         {
             auto op = [](value_type& a, value_type b) { a += b; };
-            std::span<const std::int64_t> row_ptr(_row_ptr);
+            std::span<const std::int64_t> row_ptr(this->row_ptr());
             if (_bs[0] == BS0 and _bs[1] == BS1)
                 impl::insert_csr<value_type, BS0, BS1>(
-                    _data, _cols, row_ptr, x, rows, cols, op);
+                    _data, this->cols(), row_ptr, x, rows, cols, op);
             else if (_bs[0] == 1 and _bs[1] == 1)
                 impl::insert_blocked_csr<value_type, BS0, BS1>(
-                    _data, _cols, row_ptr, x, rows, cols, op);
+                    _data, this->cols(), row_ptr, x, rows, cols, op);
             else {
                 assert(BS0 == 1 and BS1 == 1);
                 impl::insert_nonblocked_csr<value_type>(
-                    _data, _cols, row_ptr, x, rows, cols, op, _bs[0], _bs[1]);
+                    _data, this->cols(), row_ptr, x, rows, cols, op, _bs[0], _bs[1]);
             }
         }
 
@@ -401,7 +418,7 @@ namespace hellofem::la {
         /// single-process build, so this equals owned rows).
         std::int32_t num_all_rows() const
         {
-            return static_cast<std::int32_t>(_row_ptr.size() - 1);
+            return static_cast<std::int32_t>(row_ptr().size() - 1);
         }
 
         /// Matrix values as a row-major dense array, block-expanded.
@@ -415,8 +432,8 @@ namespace hellofem::la {
                 static_cast<std::size_t>(nrows_b) * ncols_b, 0);
 
             for (std::int32_t r = 0; r < nrows; ++r) {
-                for (std::int64_t j = _row_ptr[r]; j < _row_ptr[r + 1]; ++j) {
-                    const std::int32_t c = _cols[j];
+                for (std::int64_t j = row_ptr()[r]; j < row_ptr()[r + 1]; ++j) {
+                    const std::int32_t c = cols()[j];
                     for (int i0 = 0; i0 < _bs[0]; ++i0)
                         for (int i1 = 0; i1 < _bs[1]; ++i1)
                             dense[static_cast<std::size_t>((r * _bs[0] + i0)
@@ -454,38 +471,40 @@ namespace hellofem::la {
             // becomes bs0 scalar rows, each block column c becomes bs1
             // scalar columns. Scalar row (r, i0) carries, for every block
             // column j of block row r, the columns {c_j*bs1 .. c_j*bs1+bs1}.
-            const std::size_t nnz = _cols.size();
-            S._cols.reserve(nnz * static_cast<std::size_t>(bs0 * bs1));
-            S._row_ptr.resize(static_cast<std::size_t>(nrows * bs0) + 1, 0);
+            const std::size_t nnz = cols().size();
+            auto expanded = std::make_shared<Graph>();
+            S._graph = expanded;
+            expanded->columns.reserve(nnz * static_cast<std::size_t>(bs0 * bs1));
+            expanded->offsets.resize(static_cast<std::size_t>(nrows * bs0) + 1, 0);
             std::int64_t acc = 0;
             for (std::int32_t r = 0; r < nrows; ++r) {
                 const std::int32_t num_blk
-                    = static_cast<std::int32_t>(_row_ptr[r + 1] - _row_ptr[r]);
+                    = static_cast<std::int32_t>(row_ptr()[r + 1] - row_ptr()[r]);
                 for (int i0 = 0; i0 < bs0; ++i0) {
-                    S._row_ptr[static_cast<std::size_t>(r * bs0 + i0) + 1]
+                    expanded->offsets[static_cast<std::size_t>(r * bs0 + i0) + 1]
                         = acc + static_cast<std::int64_t>(num_blk) * bs1;
                     acc += static_cast<std::int64_t>(num_blk) * bs1;
                 }
                 for (int i0 = 0; i0 < bs0; ++i0)
-                    for (std::int64_t j = _row_ptr[r]; j < _row_ptr[r + 1]; ++j)
+                    for (std::int64_t j = row_ptr()[r]; j < row_ptr()[r + 1]; ++j)
                         for (int i1 = 0; i1 < bs1; ++i1)
-                            S._cols.push_back(
-                                _cols[static_cast<std::size_t>(j)] * bs1 + i1);
+                            expanded->columns.push_back(
+                                cols()[static_cast<std::size_t>(j)] * bs1 + i1);
             }
-            S._data.assign(static_cast<std::size_t>(S._row_ptr.back()), 0);
+            S._data.assign(static_cast<std::size_t>(expanded->offsets.back()), 0);
 
             // Copy values block by block into the scalar layout. Scalar
             // row (r, i0), block j occupies the bs1 slots at
             // base + (j - row_ptr[r]) * bs1.
             for (std::int32_t r = 0; r < nrows; ++r)
-                for (std::int64_t j = _row_ptr[r]; j < _row_ptr[r + 1]; ++j)
+                for (std::int64_t j = row_ptr()[r]; j < row_ptr()[r + 1]; ++j)
                     for (int i0 = 0; i0 < bs0; ++i0)
                         for (int i1 = 0; i1 < bs1; ++i1) {
                             const std::int64_t base
-                                = S._row_ptr[static_cast<std::size_t>(r * bs0 + i0)];
+                                = expanded->offsets[static_cast<std::size_t>(r * bs0 + i0)];
                             const std::int64_t pos
                                 = base
-                                + (j - _row_ptr[r]) * static_cast<std::int64_t>(bs1)
+                                + (j - row_ptr()[r]) * static_cast<std::int64_t>(bs1)
                                 + i1;
                             S._data[static_cast<std::size_t>(pos)]
                                 = _data[static_cast<std::size_t>(j * bs0 * bs1
@@ -513,10 +532,13 @@ namespace hellofem::la {
         const Container& values() const { return _data; }
 
         /// Read-only access to the row pointers.
-        const RowPtrContainer& row_ptr() const { return _row_ptr; }
+        const RowPtrContainer& row_ptr() const { return _graph->offsets; }
 
         /// Read-only access to the column indices.
-        const ColContainer& cols() const { return _cols; }
+        const ColContainer& cols() const { return _graph->columns; }
+
+        /// The immutable graph shared by matrices with the same stored layout.
+        const std::shared_ptr<const Graph>& shared_graph() const { return _graph; }
 
         /// Wrap `*this` as an accumulating linear operator (copies the
         /// matrix into the operator).
@@ -542,11 +564,7 @@ namespace hellofem::la {
         // Nonzero values, block-row-major
         Container _data;
 
-        // Column index of each nonzero block entry
-        ColContainer _cols;
-
-        // Row pointers into `_cols`/`_data`
-        RowPtrContainer _row_ptr;
+        std::shared_ptr<const Graph> _graph;
     };
 
 } // namespace hellofem::la
